@@ -1,0 +1,11 @@
+# environments and caches
+.venv/
+.cache/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# data sets, runs, models and result logs: kept outside git
+data/
+results/

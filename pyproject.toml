@@ -1,0 +1,55 @@
+[project]
+name = "piily"
+version = "0.0.1"
+description = "PII detection model for en, fr, es, de, it, pt (around 256 MB)"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+# CPU speed benchmark of candidate encoder backbones (bench/cpu_speed.py)
+bench = [
+    "onnxruntime==1.32.0",
+    "onnx==1.23.2",
+    "numpy==2.5.5",
+]
+# Evaluation harness (src/piily): test-set loaders, ONNX detectors, scoring
+eval = [
+    "onnxruntime==1.32.0",
+    "numpy==2.5.5",
+    "tokenizers==0.23.3",
+    "pyarrow==26.0.1",
+    "pytest==9.2.0",
+]
+# Only for the GLiNER2 baseline, which has no ONNX build. The PyTorch CPU index gives
+# no upload dates, so the 7-day cooldown cannot resolve it; this is the PyPI build.
+gliner2 = [
+    "gliner2[local]==2.1.0",
+    "torch==2.15.0",
+    "transformers==5.23.0",
+]
+
+# Synthetic data generation with Claude (Haiku and Sonnet only)
+generate = [
+    "anthropic==2.9.0",
+    "faker==40.54.0",
+]
+
+# Fine-tuning and ONNX export on a cluster GPU (src/piily/train.py, export_onnx.py).
+# sentencepiece is only needed once on the devbox, to write the tokenizer.json of mDeBERTa.
+train = [
+    "torch==2.15.0",
+    "transformers==5.23.0",
+    "tokenizers==0.23.3",
+    "safetensors==0.8.0",
+    "numpy==2.5.5",
+    "onnxruntime==1.32.0",
+    "onnx==1.23.2",
+    "sentencepiece==0.2.3",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
