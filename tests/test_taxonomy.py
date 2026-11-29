@@ -368,7 +368,18 @@ CARD_PREFIXES = {
 }
 
 
+# Item 5 of the final step: the scheme code of a form of payment in a reservation -> the card scheme and the length of its number.
+FOP_SCHEMES = {"VI": ("Visa", 16), "CA": ("Mastercard", 16), "AX": ("Amex", 15)}
+
+
 def payment_card(description: str, example: str) -> bool:
+    if description == "form of payment of a reservation":  # CC + scheme code + number + / + MMYY: the code fits the number
+        found = re.fullmatch(r"CC([A-Z]{2})(\d+)/(0[1-9]|1[0-2])\d\d", example)
+        if found is None or found.group(1) not in FOP_SCHEMES:
+            return False
+        scheme, length = FOP_SCHEMES[found.group(1)]
+        number = found.group(2)
+        return luhn(number) and len(number) == length and re.match(CARD_PREFIXES[scheme], number) is not None
     prefix = CARD_PREFIXES.get(re.split(r"\W", description)[0])
     return luhn(example) and (prefix is None or re.match(prefix, alnum(example)) is not None)
 
@@ -932,8 +943,10 @@ def test_status_of_entity_types():
     # build round 5: the 13 digits of an e-ticket are known and its check digit is not; a booking reference has a free shape and a cue (decision D43)
     assert taxonomy.status("eticket_number") == "shape_only" and taxonomy.status("travel_booking_reference") == "ready"
     assert [taxonomy.description_of(form).split(",")[0] for form in taxonomy.verified_formats("land_register_reference")] == ["ES referencia catastral", "CH E-GRID"]
-    # wave 3 of round 5 (web check): France, Portugal and Mexico, and the three forms of the courts of the European Union
-    assert [taxonomy.description_of(form).split()[0] for form in taxonomy.verified_formats("court_case_number")] == ["US", "FR,", "DE,", "PT,", "MX,", "EU", "EU", "EU"]
+    # wave 3 of round 5 (web check): France, Portugal and Mexico, and the forms of the courts of the European Union; batch 5 (item S7) took
+    # out the form of before 1989 (a bare 106/77 as the own number of a row sheet), so two forms of these courts are left
+    assert [taxonomy.description_of(form).split()[0] for form in taxonomy.verified_formats("court_case_number")] == ["US", "FR,", "DE,", "PT,", "MX,", "EU", "EU"]
+    assert not any("before 1989" in form for form in taxonomy.ENTITY["court_case_number"].formats)
     assert not any("CIP13" in form for form in taxonomy.verified_formats("treatment_code"))  # sourced, but the maker makes a PZN only
 
 
@@ -1847,3 +1860,251 @@ def test_the_number_of_a_donor_register_is_never_the_only_health_number_of_a_lis
         others = [entity_id for entity_id in listed_by(document_id) - {donor}
                   if taxonomy.ENTITY[entity_id].label_class == "HEALTH_ID" and taxonomy.ENTITY[entity_id].countries == taxonomy.ALL]
         assert len(others) >= 2, (document_id, others)
+
+
+# ---------- batch 5 (after pilot 5): items M1, M2, M5, S1, S2, S12 of package taxonomy ----------
+
+SWIFT_HEADER_NOTE = ("The message starts with the line that the sheet gives whole (its text starts with {1:F01): copy it as the first line, then {4: opens the "
+                     "tagged fields. Write no other {1:, {2: or {3: group, and no bank code in a first line of your own.")
+# Item 4 of the final step took the words "every other :61: line ends after its own reference" out of the sentence of M2: the sheet gives
+# no own reference per movement, and the sentence OWNER_REFERENCE_NOTE (below) now says what stands there.
+ONE_BANK_REFERENCE_NOTE = ("'//' and a reference of the bank stand only on the :61: line that takes the bank reference of the sheet, and no line has '//' when "
+                           "the sheet gives no bank reference.")
+OWNER_REFERENCE_NOTE = ("The reference right after the transaction code of a :61: line is NONREF, unless the sheet gives a reference for that line: never copy a "
+                        "value of :20: or :86: there, and never make a reference up.")
+# The words that start a span of another end than the record term: a negation or a verb (item M5).
+NOT_THE_TERM = re.compile(r"(?i)^(?:no|not|never|none|sin|sem|sans|senza|ohne|kein|keine|keinen|aucun|aucune|nessun|nessuna|nessuno|ningún|ninguna|nenhum|nenhuma|non|"
+                          r"nunca|jamais|mai|nie|has|have|had|was|is|été|sido|wurde|posee|tiene|consta)\b")
+
+
+def class_text(name: str) -> str:
+    return f"{taxonomy.CLASS[name].definition} {taxonomy.CLASS[name].boundary}"
+
+
+def test_a_swift_message_starts_with_the_header_line_of_the_sheet():
+    """Item M1 (design note of batch 5, section 1). The sheet asked for the basic header and gave no bank code for it: 39 of 42 rejects of the
+    MT103 and MT940 sheets of pilot 5. The sheet now gives the line of blocks 1 and 2 whole, and the notes of both document types start with
+    the sentence that tells the writer to copy it. The sentence is not word for word that of the design note: it names no 'header' and no
+    'block', which are words of wide_sheets.LOOKALIKE_WORDS (tests/test_joint_taxonomy.py)."""
+    for document_id in ("banking_swift_mt103", "banking_mt940_statement"):
+        assert taxonomy.DOCUMENT[document_id].notes.startswith(f"{SWIFT_HEADER_NOTE} Tagged fields"), document_id
+    assert sum(SWIFT_HEADER_NOTE in document_type.notes for document_type in taxonomy.DOCUMENT_TYPES) == 2
+
+
+def test_a_statement_writes_the_bank_reference_on_one_line_only():
+    """Item M2. The notes of the MT940 showed '//' and a reference of the bank on every :61: line, and the sheet gives one such reference:
+    8 of 24 texts of pilot 5 invented a second one (4 of the 4 that reached the reviewer were rejected)."""
+    notes = taxonomy.DOCUMENT["banking_mt940_statement"].notes
+    assert "then // and the reference of the bank" not in notes and "a transaction code such as NTRF, a reference) and a :86: line" in notes
+    assert f":62F: closing balance. {ONE_BANK_REFERENCE_NOTE} {OWNER_REFERENCE_NOTE} An account string is BANK_ACCOUNT" in notes
+    assert notes.count("//") == 2  # both in the sentence of M2
+
+
+def test_a_criminal_record_has_one_end_rule_in_the_class_text_and_in_the_examples():
+    """Item M5 (lead ruling of pilot 5: agreement 0.792, three rules with three ends for one case). One end rule for every record
+    statement, stated or denied: the span is the record or offence term. No text of the taxonomy that the find prompt prints shows another
+    end: not the class text, not the format examples of the types of the class, not rule (2) of the sensitive classes."""
+    definition = taxonomy.CLASS["CRIMINAL_RECORD"].definition
+    assert "also the status 'no convictions'" not in definition and "the span is condamné" not in definition
+    assert ("One end rule for every record statement, stated or denied: the span is the record or offence term with its own adjectives, and the "
+            "negation, the verb, the time words (previos, anteriores) and a field name that is not the term stay outside (n'a jamais été [condamné]; "
+            f"no [convictions]; keine [Vorstrafen]; sin [antecedentes penales] previos), {LICENCE_FIELD}. A record that the text says is empty keeps its "
+            "span, on the term alone ([casier judiciaire] : néant).") in definition  # LICENCE_FIELD: the one exception, item 8 of the final step
+    # the two more sentences of the ruling: a full sentence against its first part, and a measure that is only proposed or named
+    assert definition.endswith("A sentence is one span with all its parts where they stand together, not its first part alone ([three years' imprisonment, 18 "
+                               "months of it suspended]). A measure is a span also where the text only proposes it or names it in passing (the report recommends "
+                               "a [community order]).")
+    formats = taxonomy.ENTITY["conviction_or_sentence"].formats
+    assert "fr: [casier judiciaire] : néant" in formats and "es: sin [antecedentes penales]" in formats
+    assert "fr: [casier judiciaire : néant]" not in formats and "es: [sin antecedentes penales]" not in formats
+    assert "labelled on its term (convictions)" in taxonomy.ENTITY["conviction_or_sentence"].notes
+    spans = [span for entity_type in taxonomy.entity_types_of("CRIMINAL_RECORD") for form in entity_type.formats for span in taxonomy.spans_of(form)]
+    spans += re.findall(r"\[([^\[\]]+)\]", class_text("CRIMINAL_RECORD"))
+    assert len(spans) >= 45 and "casier judiciaire" in spans and "antecedentes penales" in spans and "convictions" in spans
+    assert not [span for span in spans if NOT_THE_TERM.search(span)]
+    # a span with its field name: only the two fields of the one exception (way a, item 8 of the final step)
+    assert [span for span in spans if ":" in span] == ["Punkte in Flensburg: 5", "Permis de conduire : suspendu 6 mois"]
+    sensitive = " ".join(taxonomy.__doc__.split()).partition("- Sensitive classes.")[2].partition("- Values are fictional.")[0]
+    assert "as one span (Allergies: none); where the word stands alone in its line or its table cell, it has no label." in sensitive
+    assert ("A criminal record is the exception, stated or denied: the span is the record or offence term alone, and the negation, the verb and the "
+            "empty word stay outside (no convictions: the span is convictions; casier judiciaire : néant: the span is casier judiciaire; Vorstrafen: "
+            "keine: the span is Vorstrafen).") in sensitive
+    assert "as one span (casier judiciaire : néant" not in sensitive
+
+
+def test_the_span_of_a_blood_type_is_the_value_alone_in_the_class_text():
+    """Item S1 (lead ruling of pilot 5). The find prompt and the format of blood_type put the span on the value alone; the class text wrote
+    'blood type A+' beside 'One span over the name of the test, the value and the unit', and it was the only text of the blind readers (4
+    flags of 4 spans that are right)."""
+    definition = taxonomy.CLASS["MEDICAL_TEST_RESULT"].definition
+    assert "blood type A+)" not in definition and "(HbA1c 8.1 %; TA 140/90; BMI 31,4; PHQ-9 score 17)." in definition
+    assert "One span over the name of the test, the value and the unit when they stand together." in definition
+    assert definition.endswith("The blood type is the one exception: the span is the value alone, and the cue word stays outside the span (blood type [A+]; "
+                               "Blutgruppe: [0 negativ]).")
+    assert set(taxonomy.spans_of("with a sign: blood type [A+]")) == {"A+"} and "with a sign: blood type [A+]" in taxonomy.ENTITY["blood_type"].formats
+
+
+def test_a_sequence_number_has_no_label_and_a_ticket_number_keeps_its_hash_sign():
+    """Items S2 and S12 (lead rulings of pilot 5). A sequence or record number of a file or a table is a counter: no label (19 of 47
+    settlement sheets were rejected for the plain column 'Seq. no.'). A '#' that is printed in front of a ticket number is part of the
+    number, as the format 'ticket: #482913' shows (the flag on '#5298735' was not right)."""
+    reference = taxonomy.CLASS["REFERENCE_NUMBER"]
+    assert "A sequence or record number of a file or a table (Seq. no. 000412) is a counter and has no label." in reference.boundary
+    assert reference.definition.endswith("A '#' printed in front of a ticket number is part of the number and is inside the span (ticket #482913: the span "
+                                         "is #482913).")
+    assert "ticket: #482913" in taxonomy.ENTITY["order_invoice_ticket_number"].formats and taxonomy.spans_of("ticket: #482913") == ("#482913",)
+
+
+def test_an_orcid_written_as_a_link_keeps_the_class_of_the_number_scheme():
+    """Item S12, conflict 1 (blind read of pilot 5: 2 spans flagged as PROFILE_URL). The format 'as URL' of orcid_id is the whole link with
+    the class PROFESSIONAL_LICENCE; the class text of PROFILE_URL ('URL that points to one person') said nothing about it. The class
+    follows the number scheme: the class text, the type and the look-alike line now say the same."""
+    orcid = taxonomy.ENTITY["orcid_id"]
+    assert orcid.label_class == "PROFESSIONAL_LICENCE" and taxonomy.spans_of("as URL: https://orcid.org/0000-0003-5722-7508") == ("https://orcid.org/0000-0003-5722-7508",)
+    assert "as URL: https://orcid.org/0000-0003-5722-7508" in orcid.formats and "not PROFILE_URL" in orcid.notes
+    assert ("The ORCID iD of a researcher is in this class in both forms, the 16 characters and the link (https://orcid.org/0000-0003-5722-7508: one "
+            "span over the whole link): the class follows the number scheme.") in taxonomy.CLASS["PROFESSIONAL_LICENCE"].definition
+    assert "Not an ORCID iD written as a link (https://orcid.org/0000-0003-5722-7508 is PROFESSIONAL_LICENCE: the number scheme decides)." in taxonomy.CLASS["PROFILE_URL"].boundary
+    assert "an ORCID link (orcid_id: PROFESSIONAL_LICENCE)" in taxonomy.ENTITY["social_profile_url"].lookalikes
+
+
+def test_a_supply_label_in_a_country_without_a_supply_point_code_names_the_account_number():
+    """Item S12, conflict 2 (blind read: 'N.º de suministro: 46412425657' of an Argentine bill, CUSTOMER_ID, flagged as PROPERTY_ID).
+    Argentina has no national supply-point code (COVERAGE_GAPS): the number is the account number of the utility. The class follows the
+    number scheme, never the cue word: both class texts, the type and the text of the gap now say so."""
+    assert ("AR", "supply_point") in taxonomy.COVERAGE_GAPS and "CUSTOMER_ID also under a supply label (N.º de suministro)" in taxonomy.COVERAGE_GAPS["AR", "supply_point"]
+    account = taxonomy.ENTITY["utility_or_telecom_account_number"]
+    assert account.label_class == "CUSTOMER_ID" and "n.º de suministro" in account.cues[0] and "national supply-point codes (PROPERTY_ID)" in account.lookalikes[0]
+    assert ("The account or service number of a utility is CUSTOMER_ID also under a supply label (N.º de suministro) in a country with no national "
+            "supply-point code.") in taxonomy.CLASS["CUSTOMER_ID"].definition
+    assert "the national code of an energy supply point (CUPS, PDL, POD, MPAN)" in taxonomy.CLASS["PROPERTY_ID"].definition
+    assert ("In a country with no national supply-point code, the number under a supply label (N.º de suministro) is the account or service number of "
+            "the utility (CUSTOMER_ID): the class follows the number scheme, never the cue word.") in taxonomy.CLASS["PROPERTY_ID"].boundary
+
+
+def test_a_letter_code_in_the_region_slot_of_an_address_is_a_region_in_every_text():
+    """Item S12, conflict 3 (blind read: 'RN' in 'ADR;TYPE=home:;;Via San Pietro, 49/A;Rimini;RN;47921;Italia', LOCATION, ruled wrong class).
+    Three texts said REGION_OR_COUNTRY for the code in the region slot (the split-field rule, the notes of address_structured_syntax, the
+    example '24121 Bergamo BG' of POSTAL_CODE); the class text of LOCATION and the notes of the code type said the other. One rule now:
+    the slot decides the class of a letter code, also for the province code of an Italian address. This replaces decision 12 of gate G3
+    in the texts; the maker follows in package makers (tests/test_joint_taxonomy.py)."""
+    assert ("The letter code in the region field or the region slot of an address is REGION_OR_COUNTRY too, also where it names a unit below the "
+            "first level (the province code of an Italian address: Rimini;RN;47921).") in taxonomy.CLASS["LOCATION"].boundary
+    region = taxonomy.CLASS["REGION_OR_COUNTRY"]
+    assert ("also their codes in the region or country field of an address (QC, NSW, FRA), and the letter code that an address writes in its region "
+            "field or slot for a unit below the first level (the province code of an Italian address: RN, BG).") in region.definition
+    assert "The one exception is the letter code in the region field or slot of an address (RN in 47921 Rimini RN): the slot decides." in region.boundary
+    assert "REGION_OR_COUNTRY on the state or the province code" in taxonomy.CLASS["POSTAL_CODE"].boundary
+    assert "the region and country fields are REGION_OR_COUNTRY" in taxonomy.ENTITY["address_structured_syntax"].notes
+    notes = taxonomy.ENTITY["region_or_country_code_in_address_field"].notes
+    assert "is not made" not in notes and "The province code of an Italian address (RN, BG) has this type too" in notes
+
+
+def test_a_denied_conviction_stands_only_under_the_one_end_rule():
+    """Item M5 (review of batch 5). Rule (2) of the sensitive classes listed 'no convictions' beside 'the span is the term or the status
+    phrase', two sentences before the exception for a criminal record, and the writer variation said the same with no exception. The
+    list of rule (2) holds no record status now, and the variation names the exception."""
+    sensitive = " ".join(taxonomy.__doc__.split()).partition("- Sensitive classes.")[2].partition("- Values are fictional.")[0]
+    assert ("(denies chest pain, HIV negative, rule out pneumonia): the span is the term or the status phrase, never the negation word "
+            "alone.") in sensitive
+    assert sensitive.count("no convictions") == 1 and "(no convictions: the span is convictions;" in sensitive
+    variation = taxonomy.VARIATION["sensitive_term_denied_or_of_relative"].description
+    assert "'no convictions'" in variation  # the writer still writes a record that the text denies
+    assert variation.endswith("Labelled; the span is the term or the status phrase, and for a criminal record the record or offence term alone.")
+
+
+def test_a_job_noun_in_full_right_before_a_name_is_a_job_in_the_class_text():
+    """Item M6 (backlog of package annotator). The find prompt labels a job noun written in full right before a name (der [Generalanwalt]
+    Jonas Brandt) and no short title or form of address (Dr., Prof.). The class text named only the job after the name and said 'not a
+    title before a name': a reader who has the class texts alone could rule the new spans wrong."""
+    occupation = taxonomy.CLASS["OCCUPATION"]
+    assert ("in apposition to a name (Anna Keller, Sachbearbeiterin), written in full right before a name, also in a heading in capitals (der "
+            "Generalanwalt Jonas Brandt; OPINION OF ADVOCATE GENERAL BELL), after a verb of being or working") in occupation.definition
+    assert f"a short title or a form of address before a name {SHORT_TITLES}" in occupation.boundary
+    assert ", a title before a name" not in occupation.boundary
+
+
+# ---------- final step (after pilot 5b): items 4, 5 and 8 of package taxonomy ----------
+
+FOP_NOTE = "The FOP line holds the form of payment of the sheet, copied whole, and ends there: nothing follows it on its line."
+# Item 8, P1: the two lists of the rule for a title before a name. The find prompt holds each at three places (tests/test_joint_taxonomy.py).
+SHORT_TITLES = "(Dr., Prof., Me, Ing., Avv., Herr, Mme, Sr.)"
+FULL_TITLES = "Doctor, Professor and Maître"
+LICENCE_FIELD = ("except a field of licence points or of a driving ban with a count or a length, which is one span with its field name ([Punkte in "
+                 "Flensburg: 5]; [Permis de conduire : suspendu 6 mois])")
+COURT_OF_A_CITATION = ("The court in the citation of a decision has no label, also the one supreme court of a country (BGH, Urteil vom 12. März 2019; "
+                       "Cass. 1re civ., 12 mars 2019).")
+
+
+def test_the_owner_reference_of_a_statement_line_is_nonref():
+    """Item 4 (pilot 5b: 10 of 10 rejects of the MT940 sheets sit on the reference right after the transaction code of a :61: line: 6 texts
+    copied a labelled value of the sheet there, 4 made a reference up). The note said 'every other :61: line ends after its own
+    reference', and the sheet gives no own reference per movement. It now names the value of the field: NONREF."""
+    notes = taxonomy.DOCUMENT["banking_mt940_statement"].notes
+    assert "ends after its own reference" not in notes
+    assert f"{ONE_BANK_REFERENCE_NOTE} {OWNER_REFERENCE_NOTE} An account string" in notes
+    assert [document_type.id for document_type in taxonomy.DOCUMENT_TYPES if "NONREF" in document_type.notes] == ["banking_mt940_statement"]
+
+
+def test_the_fop_line_of_a_reservation_dump_holds_the_form_of_payment_of_the_sheet_and_ends_there():
+    """Item 5 (pilot 5b: 6 of 38 FOP lines had a tail glued to the card number, 4 of them an empty stub '/EXP'). The sheet now gives the
+    form of payment whole, with the expiry inside, and the note tells the writer to end the line there. The document type lists no
+    expiry, security code or last digits of its own: the one value holds the card and its expiry."""
+    reservation = taxonomy.DOCUMENT["travel_pnr_dump"]
+    assert reservation.notes == f"Cryptic numbered lines: SSR DOCS, CTCE, CTCM, FOP. {FOP_NOTE}"
+    assert "payment_card_number" in reservation.entity_types
+    assert not {"card_expiry_date", "card_security_code", "card_last_digits"} & set(reservation.entity_types)
+
+
+def test_the_form_of_payment_of_a_reservation_is_one_format_with_the_card_number_and_the_expiry_as_its_pieces():
+    """Item 5, with package makers (which writes the format line and its maker in one script: the registry compares both at import).
+    The example is 'CC' + scheme code + number + '/' + MMYY; the number and the expiry are the two pieces, and the code fits the number."""
+    forms = [form for form in taxonomy.ENTITY["payment_card_number"].formats if taxonomy.description_of(form) == "form of payment of a reservation"]
+    assert len(forms) == 1
+    number, expiry = taxonomy.spans_of(forms[0])
+    assert taxonomy.example_of(forms[0]) == f"CCVI{number}/{expiry}"
+    assert payment_card(*example_of(forms[0])) and not payment_card("form of payment of a reservation", f"CCAX{number}/{expiry}")
+    assert not payment_card("form of payment of a reservation", f"CCVI{number}/1329") and not payment_card("form of payment of a reservation", f"CCVI{number}")
+
+
+def test_a_title_before_a_name_has_one_rule_in_the_class_text_and_in_the_look_alike_line():
+    """Item 8, P1 (pilot 5b: the title of an advocate general before a name had a span at 9 of 27 places; the look-alike line of the type
+    said 'No label: a title before a name' without 'short'). One rule in the class text and in the look-alike line, with the same two
+    lists as the rule of the find prompt: a short title or a form of address, and Doctor, Professor and Maître in full, have no label;
+    every other job noun in full right before the name is a span, also in a heading in capitals."""
+    occupation = taxonomy.CLASS["OCCUPATION"]
+    assert ("written in full right before a name, also in a heading in capitals (der Generalanwalt Jonas Brandt; OPINION OF ADVOCATE GENERAL "
+            "BELL), after a verb of being or working") in occupation.definition
+    assert (f"a short title or a form of address before a name {SHORT_TITLES}, {FULL_TITLES} written in full before a name in the forms of every "
+            "language (le docteur Lefèvre), a job title in an advert") in occupation.boundary
+    lookalikes = taxonomy.ENTITY["occupation_or_job_title"].lookalikes
+    assert f"a short title or a form of address before a name {SHORT_TITLES}, and {FULL_TITLES} in full (le docteur Lefèvre)" in lookalikes
+    assert not [lookalike for lookalike in lookalikes if lookalike.startswith("a title before a name")]
+    # no text of the module holds a shorter list of the short titles
+    source = Path(taxonomy.__file__).read_text()
+    assert source.count("(Dr., Prof., Me, Ing.") == source.count(SHORT_TITLES) == 2
+
+
+def test_a_field_of_licence_points_or_of_a_driving_ban_is_the_one_exception_in_the_class_text():
+    """Item 8, way a of item M5 (lead ruling of pilot 5b: way a stays). The rule of the find prompt keeps the field name inside the span of a
+    field of licence points or of a driving ban with a count or a length; the class text named no exception to 'a field name that is not
+    the term stays outside'. The half sentence stands right after the examples of the end rule, with two of the four field examples of
+    the find prompt."""
+    definition = taxonomy.CLASS["CRIMINAL_RECORD"].definition
+    assert f"sin [antecedentes penales] previos), {LICENCE_FIELD}. A record that the text says is empty keeps its span" in definition
+    assert re.findall(r"\[([^\[\]]*:[^\[\]]*)\]", class_text("CRIMINAL_RECORD")) == ["Punkte in Flensburg: 5", "Permis de conduire : suspendu 6 mois"]
+
+
+def test_the_court_in_the_citation_of_a_decision_has_no_label_in_the_class_text():
+    """Item 8, P5 (blind read of pilot 5b: 'BGH' before a German citation was ORGANIZATION, ruled a rule conflict). The formats of
+    case_citation show the court of a citation without a span and its notes say that the name of the court has no label (decision D40);
+    the class text of ORGANIZATION gives a span to the name of one national authority and said nothing about a citation. One sentence
+    at the end of the class text, with two citations of the formats as its examples."""
+    organization = taxonomy.CLASS["ORGANIZATION"]
+    assert "the name of one national or regional authority (Receita Federal, Agenzia delle Entrate, HM Treasury)" in organization.boundary
+    assert organization.boundary.endswith(f"as the sender of the document and as the value of a company field. {COURT_OF_A_CITATION}")
+    citation = taxonomy.ENTITY["case_citation"]
+    assert "the name of the court have no label" in " ".join(citation.notes.split())
+    examples = [taxonomy.example_of(form) for form in citation.formats]
+    for start in ("BGH, Urteil vom 12. März 2019", "Cass. 1re civ., 12 mars 2019"):
+        assert start in COURT_OF_A_CITATION and [example for example in examples if example.startswith(start)], start

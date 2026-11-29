@@ -4,6 +4,7 @@ with wide_annotate (package annotator-core) and with wide_kinds and wide_remap (
 import dataclasses
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -148,6 +149,11 @@ def test_the_real_code_types_every_date_and_amount_so_such_a_document_makes_no_c
     ("Geburtsort: Kassel", "Kassel", "form"),
     ("M. Roux, né à Lille, habite Lyon.", "Lille", "prose"),
     ("nombre,lugar de nacimiento,ciudad\nAna Ruiz,Puebla,Toluca", "Puebla", "csv"),
+    # final step, item 1: the cue forms that code reads since the step
+    ("Née et élevée à Roubaix, elle vit seule.", "Roubaix", "prose"),
+    ("La signora è nata e cresciuta in provincia di Rovigo.", "Rovigo", "prose"),
+    ("Nací y me crié en Rosario.", "Rosario", "prose"),
+    ("Nasci e cresci na cidade de Salto.", "Salto", "prose"),
 ])
 def test_where_code_sees_a_birth_place_the_check_of_the_model_answer_sees_the_cue_too(text, value, layout):
     place = span_of(text, value, "LOCATION")
@@ -180,6 +186,12 @@ def test_the_cue_forms_of_code_are_cue_forms_of_the_check():
         assert wide_kinds.BIRTH_PLACE_CUE.search(words) and k.birth_word(words), words
 
 
+@pytest.mark.parametrize("words", ["née et élevée à Lille", "né et a grandi à Lille", "nato e cresciuto a Bari", "nací en Puebla", "nasci em Braga"])
+def test_the_cue_forms_of_the_final_step_are_cue_forms_of_code_and_of_the_check(words):
+    """Final step, item 1: the frozen kind model reads the cue of code (birth_word), so a new form of code is a form of the check too."""
+    assert wide_kinds.BIRTH_PLACE_CUE.search(words) and k.birth_word(words), words
+
+
 def test_the_types_that_code_gives_in_the_two_split_families_are_types_of_the_table():
     cases = [("Diagnose: E11.9", "E11.9", "HEALTH"), ("Befund: Demenz", "Demenz", "HEALTH"), ("Land: Brasil", "Brasil", "LOCATION"),
              ("Region: Bayern", "Bayern", "LOCATION"), ("Reise durch Europe", "Europe", "LOCATION"), ("Geburtsort: Kassel", "Kassel", "LOCATION")]
@@ -192,6 +204,16 @@ def test_the_prompt_prints_every_mental_health_term_of_wide_kinds():
     for terms in wide_kinds.MENTAL_HEALTH_TERMS.values():
         for term in terms:
             assert term in k.SYSTEM
+
+
+def test_the_kind_call_gives_no_answer_at_the_token_limit_also_when_a_text_block_stands_before_the_cut():
+    """Final step, item 3: the kind call (frozen in this step) reads its response through write.finished_answer, whose rule is now strict
+    for every caller that does not ask for the old rule. A cut after a text block is an unusable answer: model_kinds asks once more."""
+    usage = SimpleNamespace(input_tokens=7, cache_creation_input_tokens=None, cache_read_input_tokens=9000, output_tokens=3)
+    content = [SimpleNamespace(type="text", text='{"kinds": []}'), SimpleNamespace(type="thinking", thinking="...")]
+    client = SimpleNamespace(messages=SimpleNamespace(create=lambda **request: SimpleNamespace(stop_reason="max_tokens", content=content, usage=usage)))
+    answer, used = k.ask(client, "the prompt", max_tokens=9000)
+    assert answer is None and used["output_tokens"] == 3
 
 
 # ---- the rows of the command and wide_remap ----------------------------------------------------------

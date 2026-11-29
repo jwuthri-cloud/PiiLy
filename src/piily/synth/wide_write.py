@@ -6,7 +6,8 @@ Reads data/synth/<name>/sheets.jsonl and plan.json (python -m piily.synth.wide_s
 are those of the plan (check_pools). Steps for each sheet (wide_types.WideSheet):
 1. Prompt: the sheet becomes the writer prompt (writer_prompt). An inserted value and a block are given as a mark only.
    On a layout with keys the prompt names the key language of the sheet (key_note, D18); a chat and a transcript get the speaker labels
-   of the language of the document (layout_note); a document number in the place of its name is asked for without its naming word
+   of the language of the document (layout_note), and a printed card or slip of the layout short_text the note of a printed label
+   (PRINTED_CARD_NOTE: item S9 of batch 5); a document number in the place of its name is asked for without its naming word
    (decision D40 N2: is_in_place).
    The prompt names the pattern of every full date in digits of the sheet (date_note, lead decision D25), and on a layout of running
    text it gives no field label to copy (value_lines, D24). The one record of a table layout is the head of the document, and the
@@ -14,7 +15,8 @@ are those of the plan (check_pools). Steps for each sheet (wide_types.WideSheet)
    The notes of the document type reach the writer without their sentences about labels (writer_notes). A template mark or a
    mask ({{name}}, [NAME], XXXX, [MASKED]) is asked for only in a document type that is a template or a redacted copy, in one
    style per document (lead decision D15: PLACEHOLDER_STYLES, placeholder_styles).
-2. Write: one call to the writer model of the sheet. A refusal or a cut-off answer rejects the sheet.
+2. Write: one call to the writer model of the sheet, with a token limit that holds its thinking and a long answer (WRITE_TOKENS_LEAST).
+   A refusal or a cut-off answer rejects the sheet.
 3. Insert: code puts the text of each inserted value and block at its mark (insert). A multi-line text gets the
    indent of the line of its mark. A block goes in as it stands in the file of the writer (in_file): an XML block without
    its outer element (the element of the writer holds the fields), a JSON or XML block with the indentation unit of the
@@ -25,7 +27,13 @@ are those of the plan (check_pools). Steps for each sheet (wide_types.WideSheet)
    A carrier that the writer wrote in part only (the key, another quote) rejects the document.
 4. Label (label), by the rules of the module text of wide_types.py. A value that the sheet matches as placed
    occurrence and that has no carrier (a table cell "F") is labelled only where code put it: a search would label
-   every such string. One label per character: the longer span wins. In a German document a name of a person is
+   every such string. A piece of a value with a carrier has its label inside every copy of the whole text, also when the type is
+   matched at every occurrence and a letter or a digit stands next to the piece (the bank codes in the header line of a SWIFT
+   message, "{1:F01QWERUS33AXXX0000123456}": item M1 of batch 5; the card number and the expiry in the form of payment of a PNR,
+   "CCVI4138074276006808/0929": item 5 of the final step). The title in the heading name of a case-law text is such a carrier with a
+   label of its own: "ADVOCATE GENERAL" has its OCCUPATION span in each whole copy of "ADVOCATE GENERAL BELL" and nowhere else, and
+   the surname keeps the rules of a piece in a carrier (item 6 of the final step: is_copy_only). One label per character: the
+   longer span wins. In a German document a name of a person is
    also labelled before a genitive "s" ("Kaisers Ansprüche": the span is "Kaiser"), and the name of an
    organisation also with its adjectives inflected and its head noun in the genitive ("der Schweizerischen
    Volkspartei", "des Appellationsgerichts Basel-Stadt": the span is the name as written). Two names of one
@@ -48,9 +56,12 @@ are those of the plan (check_pools). Steps for each sheet (wide_types.WideSheet)
    check_sheet_cues); a log whose lines repeat a field that holds nothing, and a configuration file with a variable beside a secret in
    clear (D26: check_fillers); after step 8, two patterns of a full date in digits (D25: check_date_patterns). A date line in the head of
    the document is no form label (in_head).
-   Checks of round 5: the cue of an HL7 message is a place, not words (hl7_cue_present); a naming word before a document number that the
-   sheet gives in the place of its name (check_labels); after step 7, a value of a closed class that a pattern finds outside the spans and
-   outside the look-alikes of the sheet (check_closed_patterns: closed_patterns.py).
+   Checks of round 5: the cue of an HL7 message is a place, not words (hl7_cue_present); after step 7, a value of a closed class that a
+   pattern finds outside the spans and outside the look-alikes of the sheet (check_closed_patterns: closed_patterns.py).
+   Check of the final step (item 5): the line of the form of payment of a PNR ends after its last span (check_fop_lines).
+   A naming word before a document number that the sheet gives in the place of its name is no reject (item S6 of batch 5): the row
+   names the number (row["named_in_place"]: named_in_place), the document does not list the variation in meta["variations"], and
+   the manifest counts the sheets with such a number, the accepted ones and those that show the variation ("in_place_numbers").
    A boundary of a value is a character that is no letter and no digit; a written line break or tab (the two characters
    "\n" of an iCalendar DESCRIPTION) before a value is a boundary too.
 6. Other URLs (label_urls): every http, https or www URL that stands outside every span gets the class URL, and so
@@ -60,7 +71,8 @@ are those of the plan (check_pools). Steps for each sheet (wide_types.WideSheet)
    by side does not.
 7. Review: each reviewer model reports values of the closed classes that have no label (write.judge() decides; a
    report that adds only the carrier or the cue of a sheet value to a labelled string is covered), labelled
-   names of persons inside the name of a thing ("Kanzlei Keller & Partner"), an ordinary word of the sheet that
+   names of persons inside the name of a thing ("Kanzlei Keller & Partner"; not the name of a case that the sheet gives in a
+   citation: item 2 of the final step), an ordinary word of the sheet that
    the text uses as the name of a person, and a URL of step 6 that is more than a public address. One confirmed
    report rejects the document. Not confirmed: a full date reported as a date of birth, a card expiry or a partly masked
    value with no cue of that class near it, and the ordinary word of the sheet where it stands as that word (review).
@@ -81,7 +93,8 @@ A live smoke set (120 sheets, about 20 minutes with 8 workers):
 Reject reasons are written as "<reason>: <detail>"; the manifest counts the part before the colon.
 
 Output in data/synth/<name>/: generated.jsonl (one row per sheet: status, reason, the written text, the final
-text and spans, the URLs that label_urls() labelled, tokens by step, reviewer reports), docs.jsonl (the accepted documents, types.Doc with the meta
+text and spans, the URLs that label_urls() labelled, the numbers in the place of their name that the text named, tokens by step,
+reviewer reports, the answers of the annotator pass that could not be used), docs.jsonl (the accepted documents, types.Doc with the meta
 fields of wide_types.py) and manifest.json (accept rate, rejects by reason, language, layout and writer, spans by
 class and by entity type, tokens by step and model, with the tokens of the prompt cache: input_tokens counts only
 the tokens that were not read from or written to the cache).
@@ -245,6 +258,12 @@ if tuple(LAYOUT_NOTES) != taxonomy.LAYOUTS:
 # a court text). The note of short_text says "an SMS ... no heading", and the notes of that document type ask a heading row (review of wave 3).
 PRINTED_ROWS_NOTE = ("rows cut from a printed text, each row on its own line and written as that text prints it (the notes below say which rows); no "
                      "message of a person, no greeting and no field label ('Case number: ...'): a value stands in its row as the printed text has it")
+# The layout of a short text that is a printed card or slip (wide_sheets.PRINTED_CARDS: the label of a pharmacy, the receipt of a card
+# payment, a shipping label). The note of short_text says "one short message: an SMS, a note": 2 of 16 pharmacy labels of pilot 5 were
+# dictated speech or a pick-up message. A sheet value after its label and a colon is a reject on this layout (check_form_cues).
+PRINTED_CARD_NOTE = ("the lines that a shop, a pharmacy or a carrier prints on a label, a slip or a receipt: short lines, each on its own line, in the "
+                     "terse words of such a print; no message of a person, no greeting, no speech and no field label with a colon ('Card number: ...'): a "
+                     "value stands in its printed line, alone or in the few words that such a print puts around it")
 # The speaker and sender labels of a chat and a transcript, by language: an agent, a caller, the owner of the phone, the other side, a support
 # team, a contact without a saved name. The notes of these two layouts take their examples from here (layout_note): 6 of 19 chats and
 # transcripts of another language of pilot 4 had English labels ("Agent:" and "Caller:" on every turn of a Spanish call, "Me:" in a French chat).
@@ -532,7 +551,21 @@ HL7_SEGMENT_END = re.compile(r"[\r\n]")  # a real message ends its segments with
 # The component of an identifier that holds its type code: the fifth ("5668579^^^HOSP^MR"), or the fourth when the identifier has four
 # components ("5668579^^^MR", as pilot 4 wrote it). In "5668579^^^MR^SS" the type is SS and MR is the assigning authority.
 HL7_TYPE_COMPONENT, HL7_SHORT_TYPE_COMPONENT = 4, 3
-# A document number in the place of its name (decision D40 N2; wide_sheets.IN_PLACE_VARIATION): no naming word in this many characters before it.
+# The line of the form of payment of a PNR glues the code of a card payment, the two letters of the card scheme, the card number and
+# the expiry: "FOP CCVI4138074276006808/0929". The sheet gives this whole text as one placed value with two pieces (item 5 of the final
+# step; the makers: registry_finance.FOP_CARD_FORMAT), so both pieces have their span in each whole copy. Pilot 5b, with the card number
+# alone on the sheet: 6 of 38 such lines had a tail glued behind the number ("/EXP", "/EXP-", "/EXP0829", "/1229"), and an expiry after
+# a space passed without a span. The line of the form of payment (FOP_LINE: from FOP between boundaries to the end of its line) ends
+# after its last span (check_fop_lines): what follows would be a field that no label covers. "NOFOP ..." is no such line, and a span
+# before the word FOP is none of the form of payment ("6 RMK FA-2025-00257 FOP/CC", wide_pilot5-fr-004431: a remark with an invoice number).
+# The last span of the line is the last one of the form of payment (FOP_CLASSES: the classes of its two pieces). The expiry
+# (FOP_END_CLASS) ends a form of payment: what follows an expiry on the line is checked too, up to the next span of these classes.
+PNR_SYNTAX, FOP_CUE = "PNR", "FOP"
+FOP_LINE = re.compile(rf"{BEFORE}{FOP_CUE}{AFTER}.*")
+FOP_CLASSES = ("PAYMENT_CARD", "CARD_EXPIRY")
+FOP_END_CLASS = "CARD_EXPIRY"
+# A document number in the place of its name (decision D40 N2; wide_sheets.IN_PLACE_VARIATION): a naming word in this many characters before it
+# means that the text does not show the variation (named_in_place).
 # A label of ACRONYM_LENGTH characters or less is an acronym (PAN, NIR, DNI) and counts only in its own case: "pan" is bread in Spanish.
 NAMING_REACH, ACRONYM_LENGTH = 45, 4
 # The name of the document in a field label is the label without its number word: "Passport number" -> "Passport", "N° de carte
@@ -579,19 +612,41 @@ FILLER_FIELD = re.compile(r"(?<![\w.-])[\w.-]+=(?:localhost|127\.0\.0\.1|-)(?=[\
 FILLER_LINES, FILLER_SHARE = 3, 0.2  # a log with a filler field on this many lines and on this share of its lines is rejected
 FILE_VARIABLE = re.compile(r"\$\{[A-Za-z_][\w.:-]*\}")  # ${DB_HOST}, ${VPN_SUBNET:-none}
 SECRET_CLASSES = ("PASSWORD", "PIN_OR_CODE", "API_KEY_TOKEN", "PRIVATE_KEY")
+# The token limit of the write call: it holds the thinking of the model and the answer. Pilot 5: 6 writer answers were cut at the limit of
+# then (max(8000, 10 x words)), all by Haiku, 4 of them on its 13 case-law sheets; a finished Haiku answer used up to 10,097 tokens. Above
+# WRITE_TOKENS_MOST the SDK refuses a call without streaming (it expects 3,600 s x tokens / 128,000, and allows 600 s).
+WRITE_TOKENS_LEAST, WRITE_TOKENS_PER_WORD, WRITE_TOKENS_MOST = 16000, 16, 21333
+# The token limit of a reviewer call (item 3 of the final step). Pilot 5b: 1 of 2,433 reviewer answers was cut at the limit of then
+# (3,000) and cost a reject; 2 answers used more than 2,000 tokens.
+REVIEW_TOKENS = 6000
 TYPO_VARIATION = "typos_near_value"  # the writer makes typing errors in the words around the values: a reviewer must know (reviewer_prompt)
 # What may stand next to a word of running text; a dot or a colon only at the end of a sentence ("rose." but not "rose.baker").
 WORD_BEFORE, WORD_AFTER = re.compile(r"(?:^|[\s'’(«“\"])$"), re.compile(r"(?:$|[\s,;!?)»”\"'’]|[.:](?:\s|$))")
 
 
+def is_copy_only(value: SheetValue, piece: Piece) -> bool:
+    """True for a piece that has its label only inside a whole copy of the text of its value, beside a piece that code also finds at
+    other places: the title in the heading name of a case-law text ("ADVOCATE GENERAL" in "ADVOCATE GENERAL BELL": item 6 of the final
+    step, which replaces decision D40 J5 for headings). For the rules of the surname such a title is a part of the carrier, as it was
+    before it had a label. The title in another form ("Advocate General Bell") has no span from the sheet: the annotator pass reads it."""
+    return value.entity_type == wide_sheets.HEADING_TYPE and piece.entity_type == wide_sheets.HEADING_TITLE_TYPE
+
+
+def matched_pieces(value: SheetValue) -> list[Piece]:
+    """The pieces of a value without the labelled part of its carrier (is_copy_only)."""
+    return [piece for piece in value.pieces if not is_copy_only(value, piece)]
+
+
 def is_placed(value: SheetValue) -> bool:
     """True if code labels the value only inside a copy of its whole text (taxonomy: placed_occurrence, and every short value)."""
-    return value.match == "placed_occurrence" or value.pieces[-1].end - value.pieces[0].start < taxonomy.MIN_FREE_MATCH_LENGTH
+    pieces = matched_pieces(value)
+    return value.match == "placed_occurrence" or pieces[-1].end - pieces[0].start < taxonomy.MIN_FREE_MATCH_LENGTH
 
 
 def has_carrier(value: SheetValue) -> bool:
-    """True if the text of the value holds more than its labelled part."""
-    return value.pieces[0].start > 0 or value.pieces[-1].end < len(value.text)
+    """True if the text of the value holds more than the part that code matches (matched_pieces)."""
+    pieces = matched_pieces(value)
+    return pieces[0].start > 0 or pieces[-1].end < len(value.text)
 
 
 def under_its_tag(sheet: WideSheet, value: SheetValue) -> bool:
@@ -803,7 +858,7 @@ def value_lines(sheet: WideSheet, value: SheetValue) -> str:
     if not value.required:
         head += " You may leave it out."
     if is_placed(value) and not under_its_tag(sheet, value):
-        bare = "; ".join(f'"{value.text[piece.start:piece.end]}"' for piece in value.pieces)
+        bare = "; ".join(f'"{value.text[piece.start:piece.end]}"' for piece in matched_pieces(value))
         head += f" A phrase: copy it whole, and write {bare} nowhere else."
     if value.forms:
         head += f" Other allowed forms: {'; '.join(value.forms)}."
@@ -1216,11 +1271,14 @@ def date_note(sheet: WideSheet) -> str:
 
 
 def layout_note(sheet: WideSheet) -> str:
-    """The note of the layout of a sheet (LAYOUT_NOTES; PRINTED_ROWS_NOTE for rows of a printed text). A chat and a transcript get the
-    speaker and sender labels of the language of the document (SPEAKER_WORDS); a document of another language than English is told to
-    use no English label, unless it mixes languages on purpose (MIXED_VARIATION)."""
+    """The note of the layout of a sheet (LAYOUT_NOTES; PRINTED_ROWS_NOTE for rows of a printed text, PRINTED_CARD_NOTE for a printed
+    card or slip of the layout short_text). A chat and a transcript get the speaker and sender labels of the language of the document
+    (SPEAKER_WORDS); a document of another language than English is told to use no English label, unless it mixes languages on
+    purpose (MIXED_VARIATION)."""
     if sheet.document_type in wide_sheets.PRINTED_ROWS:
         return PRINTED_ROWS_NOTE
+    if sheet.document_type in wide_sheets.PRINTED_CARDS:
+        return PRINTED_CARD_NOTE
     note = LAYOUT_NOTES[taxonomy.DOCUMENT[sheet.document_type].layout]
     if taxonomy.DOCUMENT[sheet.document_type].layout not in SPEAKER_LAYOUTS:
         return note
@@ -1455,7 +1513,8 @@ def without_overlaps(found: dict[Span, str]) -> dict[Span, str]:
 
 
 def label(text: str, sheet: WideSheet, inserted: dict[Span, str]) -> dict[Span, str]:
-    """The spans of the sheet values in the final text, each with its entity type (the rules of wide_types.py).
+    """The spans of the sheet values in the final text, each with its entity type (the rules of wide_types.py, and the two of step 4
+    of the module text that go beyond them: a piece inside each copy of its carrier, a labelled title of a carrier only there).
 
     `inserted` are the spans that insert() gave. Raise Rejected if a required value that the writer copies is absent: a
     labelled value between boundaries, a look-alike anywhere.
@@ -1469,14 +1528,15 @@ def label(text: str, sheet: WideSheet, inserted: dict[Span, str]) -> dict[Span, 
             raise Rejected(f"value missing: {value.entity_type}")
         if not value.pieces:
             continue
+        # Each copy of a text with a carrier, or of a text alone under its tag, holds the pieces where the sheet has them, also next to a
+        # letter or a digit (the bank code in "{1:F01QWERUS33AXXX...}"). A placed value without a carrier is labelled only where code put it,
+        # and the title of a heading name only inside a copy of the heading (is_copy_only).
+        in_copies = has_carrier(value) or under_its_tag(sheet, value)
         for piece in value.pieces:
-            if not is_placed(value):
+            places = [(start + piece.start, start + piece.end) for start, _ in whole] if in_copies else []
+            if not is_placed(value) and not is_copy_only(value, piece):
                 forms = written_forms(value.text[piece.start:piece.end], piece.label_class, lower)
-                places = occurrences(text, forms, inflected(sheet, forms, piece.label_class))
-            elif has_carrier(value) or under_its_tag(sheet, value):
-                places = [(start + piece.start, start + piece.end) for start, _ in whole]
-            else:
-                places = []  # labelled only where code put it
+                places += occurrences(text, forms, inflected(sheet, forms, piece.label_class))
             for start, end in places:
                 found.setdefault(Span(start, end, piece.label_class), piece.entity_type)
         first = value.pieces[0]
@@ -1767,11 +1827,6 @@ def check_labels(text: str, sheet: WideSheet, spans: Iterable[Span], placed: Ite
     cue of a value in a block is written by the block. In an HL7 message a cue that names a field ("PID-3 MR") is there when
     the value stands in that field (hl7_cue_present): the words of such a cue stand in no real message.
 
-    Last, a document number in the place of its name (decision D40 N2; in_place_values): "naming word before a value without its
-    name" when a field label of its entity type (pool_labels), or the name of the document in such a label (document_names), stands
-    in the NAMING_REACH characters before it ("passport number L8065620" and "my passport is L8065620" where the sheet asks for
-    "a copy of your L8065620"). A naming word after the value is not checked ("L8065620 is my passport number").
-
     A name of one word that is also an ordinary word of the language (ordinary_words, and the ordinary words of the sheet) may
     stand as that word: in lower case, as a word of running text, in a document that writes names with capitals ("la dame à
     côté" beside the surname Côté). The same word with a capital or with other accents ("María" for the sheet name "Maria"),
@@ -1840,14 +1895,50 @@ def check_labels(text: str, sheet: WideSheet, spans: Iterable[Span], placed: Ite
         else:
             raise Rejected(f"cue missing: {value.entity_type}")
 
+
+def check_fop_lines(text: str, sheet: WideSheet, spans: Iterable[Span]) -> None:
+    """Raise Rejected for a PNR whose line of the form of payment goes on after its last span (item 5 of the final step). The sheet gives
+    the whole form of payment ("CCVI4138074276006808/0929": the card number and the expiry are its pieces), and the line ends there. A
+    tail is a field that no label covers: an expiry, the stub of one or an approval code ("/EXP", "/EXP0829", " EXP 1128", "/N123").
+    The line of the form of payment: from FOP between boundaries to the end of its line (FOP_LINE), with a span in it. Its last span
+    is the last span of the form of payment (FOP_CLASSES), so that another value of the sheet later on the line hides no tail
+    ("FOP CCVI4138074276006808/0929/CVV 123 K7XQ2M"); on a line without such a span it is the last span of any value. Each expiry
+    (FOP_END_CLASS) ends a form of payment, so a second copy on the line hides no tail either: only white space stands between an
+    expiry and the next span of a form of payment ("FOP CCVI4138074276006808/0929/CVV 123 CCVI4138074276006808/0929"; the card code
+    of the second copy is such a text, so a FOP line holds one form of payment). A line without a span after FOP ("FOP CASH") and a
+    sheet of another syntax are not checked."""
+    if SYNTAX_FILES.get(sheet.document_type) != PNR_SYNTAX:
+        return
+    spans = list(spans)
+    for line in FOP_LINE.finditer(text):
+        on_line = [span for span in spans if line.start() <= span.start and span.end <= line.end()]
+        if not on_line:
+            continue
+        payment = [span for span in on_line if span.label in FOP_CLASSES]
+        ends = {span.end for span in payment if span.label == FOP_END_CLASS} | {max(span.end for span in payment or on_line)}
+        for end in ends:
+            following = min((span.start for span in payment if span.start >= end), default=line.end())
+            if text[end:following].strip():
+                raise Rejected("text after the last span of a FOP line")
+
+
+def named_in_place(text: str, sheet: WideSheet) -> list[str]:
+    """The entity types of the document numbers in the place of their name (decision D40 N2; in_place_values) that the text names all
+    the same: a field label of the entity type (pool_labels), or the name of the document in such a label (document_names), stands in
+    the NAMING_REACH characters before a copy of the number ("passport number L8065620" and "my passport is L8065620" where the sheet
+    asks for "a copy of your L8065620"). A naming word after the value is not counted ("L8065620 is my passport number").
+
+    Such a text is no reject (item S6 of batch 5: the span on the number was right in 17 of 17 such rejects of pilot 5, 14 of them by
+    the Sonnet writer on 33 sheets): the document does not show the variation, and generate() leaves it out of meta["variations"]."""
+    named = []
     for value in in_place_values(sheet):
         names = pool_labels(value.entity_type, sheet)
         words = re.compile("|".join(bounded(fold(name)[0]) for name in [*(name for name in names if len(name) > ACRONYM_LENGTH), *document_names(names)]) or NO_MATCH)
         acronyms = re.compile("|".join(bounded(name) for name in names if len(name) <= ACRONYM_LENGTH) or NO_MATCH)
-        for start, _ in copies(text, sheet, value):
-            before = text[max(start - NAMING_REACH, 0):start]
-            if words.search(fold(before)[0]) or acronyms.search(before):
-                raise Rejected(f"naming word before a value without its name: {value.entity_type}")
+        befores = [text[max(start - NAMING_REACH, 0):start] for start, _ in copies(text, sheet, value)]
+        if any(words.search(fold(before)[0]) or acronyms.search(before) for before in befores):
+            named.append(value.entity_type)
+    return named
 
 
 def stands_as_word(text: str, sheet: WideSheet, start: int, end: int) -> bool:
@@ -2056,8 +2147,12 @@ def review(client: anthropic.Anthropic, text: str, sheet: WideSheet, spans: list
     of a person. A URL of label_urls() (`urls`) is covered only for a report of the class URL: a report of another class
     says that it is the page of a person or holds a login, a secret or an address.
     The name of a thing is confirmed when it stands in the text with a PERSON_NAME span inside it; a name that the sheet
-    itself put inside a thing does not count: the name piece of a split span (the owner in a device name) and the name inside
-    its carrier (the file name "Divya's AirPods backup.pdf" around the sheet text "Divya's AirPods").
+    itself put inside a thing does not count: the name piece of a split span (the owner in a device name), the name inside
+    its carrier (the file name "Divya's AirPods backup.pdf" around the sheet text "Divya's AirPods"), and the name piece inside a
+    part of a sheet value with several pieces that the text holds apart from the value (item 2 of the final step: the case name
+    "Waldviertler Backwaren und Jurić" of a citation of the sheet; 6 of 6 such rejects of pilot 5b on case-law sheets were false). A
+    street with the span of a surname inside is still confirmed, also when an address of the sheet holds the street: the address has
+    no name piece there.
     Not confirmed either: a DATE_OF_BIRTH report of one to three digits (an age: AGE is a class of the annotator), and a
     URL or HOSTNAME report of a name that is reserved for examples and tests (RESERVED_HOST: localhost, example.invalid).
     Three kinds of false reports of pilot 2 (6 of 43 "unlabelled value" rejects, all by the Sonnet reviewer) are not confirmed:
@@ -2103,12 +2198,20 @@ def review(client: anthropic.Anthropic, text: str, sheet: WideSheet, spans: list
             return "a date, no name"
         return judged
 
+    def sheet_names(thing: str) -> set[tuple[int, int]]:
+        """Where a sheet value with several pieces has a name piece inside the thing, counted from the start of the thing."""
+        return {(piece.start - at.start(), piece.end - at.start()) for value in labelled if len(value.pieces) > 1
+                for at in re.finditer(re.escape(thing), value.text) for piece in value.pieces
+                if piece.label_class == "PERSON_NAME" and at.start() <= piece.start and piece.end <= at.end()}
+
     def holds_a_name(thing: str) -> bool:
         places = [match.span() for match in re.finditer(re.escape(thing), text)] if thing else []
-        return any(start <= name.start and name.end <= end and (start, end) != (name.start, name.end) for start, end in places for name in names)
+        by_the_sheet = sheet_names(thing)
+        return any(start <= name.start and name.end <= end and (start, end) != (name.start, name.end)
+                   and (name.start - start, name.end - start) not in by_the_sheet for start, end in places for name in names)
 
     for reviewer in REVIEWERS:
-        answer, usage = call(client, reviewer, REVIEWER_SYSTEM, reviewer_prompt(text, sheet, spans, urls), REVIEW_SCHEMA, max_tokens=3000)
+        answer, usage = call(client, reviewer, REVIEWER_SYSTEM, reviewer_prompt(text, sheet, spans, urls), REVIEW_SCHEMA, max_tokens=REVIEW_TOKENS)
         row["usage"].append({"step": "review", "model": reviewer, "calls": 1, **usage})
         reports = [{**report, "decision": decision(report)} for report in answer["unlabelled"]]
         things = [{"text": thing, "decision": "name inside a thing" if holds_a_name(thing) else "no labelled name inside"} for thing in answer["name_in_thing"]]
@@ -2228,13 +2331,18 @@ def check_doc(doc: Doc) -> None:
 
 
 def generate(client: anthropic.Anthropic, sheet: WideSheet, name: str, seed: int) -> dict:
-    """One sheet through every step. The row holds the accepted document, or the reject reason and what was made until then."""
+    """One sheet through every step. The row holds the accepted document, or the reject reason and what was made until then. It logs
+    every answer of the annotator pass that could not be used, in call order (row["annotator_unusable"]: the step, the stop reason and
+    the problems, as wide_annotate returns them; item 3 of the final step): also for a document that the second answer of a step saved.
+    A refusal inside the annotator pass rejects the document with these entries too (wide_annotate.NotFinished); the "annotate" line of
+    row["usage"] then holds the tokens of the steps that ended, and no token key when no step ended."""
     document = taxonomy.DOCUMENT[sheet.document_type]
     row = {"id": sheet.id, "writer": sheet.writer, "status": "accepted", "reason": None, "written": None, "text": None,
-           "spans": [], "span_types": [], "urls_by_rule": [], "usage": [], "reviews": []}
+           "spans": [], "span_types": [], "urls_by_rule": [], "named_in_place": [], "usage": [], "reviews": [], "annotator_unusable": []}
     try:
         check_sheet_cues(sheet)
-        answer, usage = call(client, sheet.writer, WRITER_SYSTEM, writer_prompt(sheet), TEXT_SCHEMA, max_tokens=max(8000, 10 * sheet.words))
+        max_tokens = min(max(WRITE_TOKENS_LEAST, WRITE_TOKENS_PER_WORD * sheet.words), WRITE_TOKENS_MOST)
+        answer, usage = call(client, sheet.writer, WRITER_SYSTEM, writer_prompt(sheet), TEXT_SCHEMA, max_tokens=max_tokens)
         row["written"], row["usage"] = answer["text"], [{"step": "write", "model": sheet.writer, "calls": 1, **usage}]
         check_shape(row["written"], sheet)
         check_placeholders(row["written"], sheet)
@@ -2246,6 +2354,8 @@ def generate(client: anthropic.Anthropic, sheet: WideSheet, name: str, seed: int
         types = label(text, sheet, inserted)
         row["spans"], row["span_types"] = [asdict(span) for span in types], list(types.values())
         check_labels(text, sheet, types, placed)
+        check_fop_lines(text, sheet, types)
+        row["named_in_place"] = named_in_place(text, sheet)
         check_double_labels(text, sheet)
         check_form_cues(text, sheet)
         if cut_address(text, types, inserted):
@@ -2262,8 +2372,10 @@ def generate(client: anthropic.Anthropic, sheet: WideSheet, name: str, seed: int
             annotated = wide_annotate.annotate(client, sheet, text, list(types))
         except wide_annotate.NotPlaced as problem:
             row["usage"].append({"step": "annotate", "model": wide_annotate.MODEL, **problem.usage})
+            row["annotator_unusable"] = list(problem.unusable)
             raise
         row["usage"].append({"step": "annotate", "model": wide_annotate.MODEL, **annotated.usage})
+        row["annotator_unusable"] = list(annotated.unusable)
         unlisted = [span.label for span in annotated.types if span.label in CLOSED_CLASSES]
         if unlisted:  # every value of a closed class is on the sheet (D33): the writer invented this one
             raise Rejected(f"unlisted value of a closed class: {unlisted[0]}")
@@ -2274,12 +2386,13 @@ def generate(client: anthropic.Anthropic, sheet: WideSheet, name: str, seed: int
         check_date_patterns(text, types)
         if cut_address(text, types, inserted):
             raise Rejected("cut address")
+        shown = [variation for variation in shown_variations(sheet) if variation != wide_sheets.IN_PLACE_VARIATION or not row["named_in_place"]]
         doc = Doc(id=sheet.id, source=name, lang=sheet.lang, text=text, spans=list(types), meta={
             "label_space": LABEL_SPACE, "span_types": list(types.values()),
             "span_sources": [ANNOTATOR_SOURCE if span in annotated.types else SHEET_SOURCE for span in types],
             "annotated_classes": list(wide_annotate.ANNOTATED), "no_label": no_label(text, sheet, types, placed, plain),
             "country": sheet.country, "document_type": sheet.document_type, "domain": document.domain, "layout": document.layout,
-            "writer": sheet.writer, "variations": sheet.sheet_variations + shown_variations(sheet) + sheet.post_variations,
+            "writer": sheet.writer, "variations": sheet.sheet_variations + shown + sheet.post_variations,
         })
         doc = wide_post.apply(doc, sheet.post_variations, random.Random(f"{seed} {sheet.id}"))
         check_doc(doc)
@@ -2303,6 +2416,7 @@ def rejections(rows: list[dict], key: Callable[[dict], str]) -> dict[str, dict]:
 
 def build_manifest(name: str, seed: int, rows: list[dict], sheets: dict[str, WideSheet]) -> dict:
     accepted = [row for row in rows if row["status"] == "accepted"]
+    in_place = [row for row in rows if in_place_values(sheets[row["id"]])]
     by_class: dict[str, Counter] = defaultdict(Counter)
     by_type: dict[str, Counter] = defaultdict(Counter)
     for row in accepted:
@@ -2327,6 +2441,9 @@ def build_manifest(name: str, seed: int, rows: list[dict], sheets: dict[str, Wid
         # label_urls: URLs that the writer added. A row that was written before this step has none.
         "urls_labelled_by_rule": sum(len(row.get("urls_by_rule", ())) for row in accepted),
         "docs_without_masked_span": sum(1 for row in accepted if not any(taxonomy.masked_by_default(span["label"]) for span in row["spans"])),
+        # the yield of the variation "a document number in the place of its name": a document with a naming word before the number does not show it
+        "in_place_numbers": {"sheets": len(in_place), "accepted": sum(row["status"] == "accepted" for row in in_place),
+                             "shown": sum(row["status"] == "accepted" and wide_sheets.IN_PLACE_VARIATION in row["meta"]["variations"] for row in in_place)},
         "tokens": {step: {model: dict(counts) for model, counts in sorted(models.items())} for step, models in sorted(tokens.items())},
         "prompt_sha256": {
             "writer_system": hashlib.sha256(WRITER_SYSTEM.encode()).hexdigest(),

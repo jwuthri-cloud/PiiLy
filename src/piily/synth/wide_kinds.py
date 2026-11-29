@@ -15,8 +15,19 @@ c. LOCATION with a birth-place cue ("born in", "Geburtsort", "lugar de nacimient
    line, or in the header of its column (table, csv, fixed_width). Between the cue and the place stand at most BIRTH_CUE_WORDS
    words, or any number of BETWEEN_WORDS: articles, prepositions, the kind of area that the place is or lies in, "and raised",
    and the date of the birth ("nació en un municipio de la provincia de [Salta]", "born on 3 May 1987 in a small village near
-   [Haifa]"). In German the verb may stand right after the place ("in [Graz] geboren"). With a cue farther back in the
-   sentence the place may or may not be the birth place: code gives None and the model reads it. A cue of the sentence
+   [Haifa]", and since batch 5 "born and raised in regional [New South Wales]"). Since the final step the French and the Italian
+   form of "born and raised" are a cue as one phrase ("née et élevée à [Roubaix]", "nata e cresciuta in provincia di [Rovigo]"), and
+   so are the first person and the plural of the Spanish and the Portuguese verb ("nací en", "nasci e cresci na cidade de [Salto]").
+   "Naci" and "Nasci" with a capital and without the accent are also a name: they are a cue only right before a word that follows
+   the verb ("Nasci em", "NASCI NUMA", not "Herr Naci Yilmaz aus [Duisburg]", "Il sig. Nasci di [Milano]").
+   Known look-alikes, each a mask too many: the birth of an animal ("Le veau est né et élevé en [France]") reads as the birth of a
+   person, as "né en" does; so does the start of a company ("Un'azienda nata e cresciuta in [Brianza]"); and "né et élevé loin de
+   [Paris]" reads as a birth in the place, as "born far from" does.
+   A form of "and raised" with a word that is
+   also another verb counts only as a whole phrase right after the cue (AND_RAISED: "nasceu e foi criado em [Blumenau]"; "nació
+   en 1980 y fue a [Madrid]" and "nació en 1975 y fue criada en [Rosario]" are not near: after the date of the birth the place
+   is the place of the childhood). In German the verb may stand right after the place ("in [Graz] geboren"). With a cue farther back
+   in the sentence the place may or may not be the birth place: code gives None and the model reads it. A cue of the sentence
    before is no cue.
 d. LOCATION that the gazetteer knows is "country", "region_or_state" or "supranational_area". A name that is also a town
    (Berlin, Genève) is None.
@@ -85,12 +96,24 @@ _BIRTH_FIELD = (
     r"|(?:luogo|comune|citt[àa]|paese|stato|provincia) (?:di )?nascita|nativ[oa] di"
     r"|(?:local|cidade|concelho|munic[ií]pio|pa[ií]s|distrito|estado|freguesia) (?:de )?nascimento|naturalidade"
 )
-# "born", "geboren", "nacido/a", "nasceu" stand before the place with a few words between; the short forms "né(e)" and
-# "nato/a" are also other words (the cream "nata", the alliance), so they count only with the preposition of a place or of a
-# day after them. "born to" and "born of" name the parents, not the place.
+# "born", "geboren", "nacido/a", "nasceu" stand before the place with a few words between, and so do the first person and the
+# plural of the Spanish and the Portuguese verb ("nací", "nacimos", "nacieron", "nasci", "nascemos", "nasceram"). The short forms
+# "né(e)" and "nato/a" are also other words (the cream "nata", the alliance), so they count only with the preposition of a place
+# or of a day after them, or with their form of "and raised" ("née et élevée", "né et a grandi", "nata e cresciuta", "nato e
+# vissuto"; pilot 5b: 2 birth places after such a form had no PLACE_OF_BIRTH). "born to" and "born of" name the parents, not the
+# place. "Naci" and "Nasci" are also a given name and a surname, in every language. A name has a capital and no accent: in that form
+# the word is a cue only right before a word of AFTER_FIRST_PERSON ("Nasci em", "NASCI NUMA", "Naci el 3 de mayo"), so a name before
+# a surname, a bracket, a line break or a word of another language is no cue ("Herr Naci Yilmaz aus [Duisburg]", "Dott. Nasci (sede
+# di [Bologna])", "Il sig. Nasci di [Milano]"). "nací" with its accent and the word in small letters are no name ("NACÍ EN").
+AFTER_FIRST_PERSON = "en|el|y|em|no|na|nos|nas|num|numa|a|e|dia"  # a place, a day, "and raised": Nací en, Nasci a 3 de maio, Nasci e cresci
 _BIRTH_VERB = (
-    r"born(?! (?:to|into|of)(?![^\W_]))|geboren|geb\.|nacid[oa](?:/a)?|naci[óo]|nascid[oa](?:/a)?|nasceu"
-    r"|né(?:e|\(e\))?s? (?:à|a|en|au|aux|dans|le)(?= )|nat[oaie](?:/a)? (?:a|ad|in|nel|nella|negli|nei|il)(?= )"
+    r"born(?! (?:to|into|of)(?![^\W_]))|geboren|geb\.|nacid[oa](?:/a)?|naci[óo]|nacimos|nacieron"
+    r"|nascid[oa](?:/a)?|nasceu|nascemos|nasceram"
+    rf"|nací|(?-i:naci|nasci)|(?-i:N)(?:aci|asci)(?= (?:{AFTER_FIRST_PERSON})(?![^\W_]))"
+    r"|né(?:e|\(e\))?s? (?:à|a|en|au|aux|dans|le)(?= )"
+    r"|né(?:e|\(e\))?s? et (?:élevé(?:e|\(e\))?s?|(?:a |ai |j'ai |ont |avons )?grandi)(?= )"
+    r"|nat[oaie](?:/a)? (?:a|ad|in|nel|nella|negli|nei|il)(?= )"
+    r"|nat[oaie](?:/a)? ed? (?:cresciut|vissut)[oaie](?= )"
 )
 BIRTH_PLACE_CUE = re.compile(rf"(?<![^\W_])(?:{_BIRTH_FIELD}|{_BIRTH_VERB})(?![^\W\d_])", re.IGNORECASE)
 KEY_PARTS = re.compile(r"(?<=[a-zà-ÿ])(?=[A-Z])|_")  # the word breaks of a field name: birthPlace, place_of_birth
@@ -119,7 +142,7 @@ BETWEEN_WORDS = frozenset((
     "em no na nos nas num numa do da dos das o um uma perto dia "
     # the kind of area, its size and its side
     "village town city hamlet suburb suburbs area region province state county district countryside outskirts part small little rural "
-    "north south east west northern southern eastern western "
+    "regional remote coastal outback north south east west northern southern eastern western "
     "commune ville hameau bourg quartier banlieue canton departement campagne environs peripherie petit petite rurale populaire nord sud est ouest "
     "municipio pueblo ciudad aldea localidad barrio colonia provincia estado departamento comunidad interior zona campo pequeno pequena popular "
     "norte sur este oeste "
@@ -127,8 +150,13 @@ BETWEEN_WORDS = frozenset((
     "paese paesino comune citta cittadina villaggio frazione borgo regione quartiere entroterra piccolo piccola ovest "
     "aldeia vila cidade povoacao localidade freguesia concelho bairro regiao distrito area sul leste "
     # and raised
-    "and raised grew up et grandi y e crecio se crio und aufgewachsen ed cresciuto cresciuta cresceu"
+    "and raised grew up et grandi y e crecio creci se crio und aufgewachsen ed cresciuto cresciuta cresceu cresci"
 ).split())
+# "and raised" in the forms whose words are also other verbs ("fue" is "went" and "was", "foi" and "fui" too, "criou" is "founded", "brought
+# to", "me" is every reflexive verb): only the whole phrase, right after the cue, stands between a cue and its place like the BETWEEN_WORDS
+# ("nació y fue criada en", "nascido e criado em", "born and brought up in", and in the first person "nací y fui criada en", "nací y me crié
+# en", "nasci e me criei em"). After a date or a place of the birth the phrase names the place of the childhood ("born in 1970 and brought up in").
+AND_RAISED = re.compile(r"^(?:and brought up|[ye] (?:fu[ei] |foi )?criad[oa]s?|e (?:se criou|me criei)|y me cri[eé])(?![^\W_])", re.IGNORECASE)
 DATE_WORD = re.compile(rf"\d{{1,2}}(?:er|º|°|st|nd|rd|th)?|\d{{4}}|\d{{1,2}}[./-]\d{{1,2}}[./-]\d{{2,4}}|\d{{4}}-\d{{2}}-\d{{2}}|{MONTH_WORD}")
 DELIMITERS = (",", ";", "\t", "|")
 NEXT_CELL = re.compile(r" {2,}(?=\S)")  # in a header of columns of fixed width, the next cell starts after two spaces or more
@@ -340,7 +368,8 @@ def _names_the_place(between: str) -> bool:
     if NEW_CLAUSE.search(between):
         return False
     words = re.findall(r"[^\s']+", plain(between))
-    return len(words) <= BIRTH_CUE_WORDS or all(without_accents(word).lower() in BETWEEN_WORDS or DATE_WORD.fullmatch(word) for word in words)
+    listed = re.findall(r"[^\s']+", plain(AND_RAISED.sub(" ", between)))  # the words that must be BETWEEN_WORDS or a date
+    return len(words) <= BIRTH_CUE_WORDS or all(without_accents(word).lower() in BETWEEN_WORDS or DATE_WORD.fullmatch(word) for word in listed)
 
 
 def birth_place_cue(text: str, span: Span, layout: str) -> str | None:

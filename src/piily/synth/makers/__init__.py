@@ -138,7 +138,9 @@ class Made:
     end: int
     format: str  # the description of the taxonomy format that was used; a short name of the form when the taxonomy lists none
     cue: str = ""  # the cue word or field label that goes with the value, in the language of the document
-    parts: tuple[Part, ...] = ()  # when set: the labelled pieces inside text[start:end], in place of one span
+    # when set: the labelled pieces, in place of one span. A maker puts them inside text[start:end] (make checks it). The heading
+    # value of wide_sheets._heading_name is built without make and has one piece before start: the job noun of its title.
+    parts: tuple[Part, ...] = ()
     insert: bool = False  # code inserts the text after writing
     style: str = ""  # the way of writing inside the format, when the maker has more than one (a date pattern, the separators)
 

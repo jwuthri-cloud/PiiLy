@@ -2289,10 +2289,10 @@ CODE_TYPE = "region_or_country_code_in_address_field"
 PLACE_CODE = r"[A-ZÄÖÜ][A-Za-zÄÖÜ]{0,2}"  # the shape of a letter code of wide_pools.PLACE_CODE (OH, NSW, ANT)
 # country -> the entity types of the values in the region slot of a structured address (measured on the place pool, fix round of wave 3):
 # a letter code or an abbreviation of a first-level region (SD, NSW, Jal.), the name of a first-level region (Buenos Aires, Madrid), a unit
-# below the first level (County Down, Co. Mayo, Burgos; in Italy the code of the province: MI, NU). No value: the slot is empty in France,
-# Belgium, Germany and Austria.
+# below the first level by its name (County Down, Co. Mayo, Burgos). In Italy the slot holds the code of the province (MI, NU), a letter code
+# as every other code of the slot (item S12 of batch 5). No value: the slot is empty in France, Belgium, Germany and Austria.
 REGION_SLOT = {
-    "US": {CODE_TYPE}, "AU": {CODE_TYPE}, "CA": {CODE_TYPE}, "QC": {CODE_TYPE}, "CH_FR": {CODE_TYPE}, "CH_DE": {CODE_TYPE}, "IT": {"district_or_county"},
+    "US": {CODE_TYPE}, "AU": {CODE_TYPE}, "CA": {CODE_TYPE}, "QC": {CODE_TYPE}, "CH_FR": {CODE_TYPE}, "CH_DE": {CODE_TYPE}, "IT": {CODE_TYPE},
     "BR": {CODE_TYPE}, "MX": {CODE_TYPE}, "CO": {CODE_TYPE, "region_or_state"}, "AR": {"region_or_state"},
     "ES": {"region_or_state", "district_or_county"}, "GB": {"district_or_county"}, "IE": {"district_or_county"}, "FR": set(), "BE": set(), "DE": set(),
     "AT": set(), "PT": set(),
@@ -2300,16 +2300,17 @@ REGION_SLOT = {
 # country -> the type of a value that 1 to 6 places of the pool have (CDMX among the abbreviations of the Mexican states; Açores and Madeira,
 # the two regions of Portugal that an address names)
 RARE_IN_REGION_SLOT = {"MX": {"region_or_state"}, "PT": {"region_or_state"}}
-# The countries whose addresses write the letter code of a unit below the first level in the region slot (lead decision 12 of gate G3)
+# The countries whose addresses write the letter code of a unit below the first level in the region slot. The slot decides the class of
+# such a code too (item S12 of batch 5, in place of lead decision 12 of gate G3): it is a value of the code type as every other letter code.
 CODE_BELOW_FIRST_LEVEL = {"IT"}
 
 
 @pytest.mark.parametrize("country", sorted(REGION_SLOT))
 def test_the_region_and_country_slots_of_a_structured_address_have_the_type_of_their_value(country):
     """Decision S05 of label space v2 (gate G3: the slot typed every value region_or_state, and the ISO code of the country `country`). A
-    letter code of a first-level region is a value of region_or_country_code_in_address_field, the name of a first-level region of
-    region_or_state, and a unit below the first level (a county, a province of Spain, the code of an Italian province) of
-    district_or_county with the class LOCATION."""
+    letter code in the slot is a value of region_or_country_code_in_address_field (the code of a first-level region, and the code of an
+    Italian province: item S12 of batch 5), the name of a first-level region of region_or_state, and the name of a unit below the first
+    level (a county, a province of Spain) of district_or_county with the class LOCATION."""
     from piily.synth import gazetteer
 
     name, iso = common.COUNTRY_NAMES[country]
@@ -2332,10 +2333,10 @@ def test_the_region_and_country_slots_of_a_structured_address_have_the_type_of_t
             if part.entity_type == "region_or_state":
                 assert gazetteer.region_of(piece, country) and part.label_class == "REGION_OR_COUNTRY", (piece, made.text)
             elif part.entity_type == CODE_TYPE:
-                assert short and country not in CODE_BELOW_FIRST_LEVEL and not gazetteer.region_of(piece, country), (piece, made.text)
+                assert short and not gazetteer.region_of(piece, country), (piece, made.text)
                 assert part.label_class == "REGION_OR_COUNTRY", (piece, made.text)
             else:
-                assert short == (country in CODE_BELOW_FIRST_LEVEL) and not gazetteer.region_of(piece, country), (piece, made.text)
+                assert not short and not gazetteer.region_of(piece, country), (piece, made.text)
                 assert part.label_class == "LOCATION", (piece, made.text)
     assert REGION_SLOT[country] <= seen <= REGION_SLOT[country] | RARE_IN_REGION_SLOT.get(country, set()), seen
 
@@ -2395,10 +2396,12 @@ def test_the_entry_of_a_genetic_finding_names_the_type_of_a_drawn_rs_genotype():
 
 # ---------- build round 5, package misc-2 (after gate G3) ----------
 
-def test_the_code_of_an_italian_province_in_the_region_slot_is_a_location():
-    """Lead decision 12 of gate G3: the region slot of an Italian address holds the code of the province (NU, MI), a unit below the first
-    level. It is a district_or_county with the class LOCATION, as the name of the province is, never a value of the code type (the wave 3
-    maker typed 135 of 136 Italian slot values REGION_OR_COUNTRY). The code of the country in the country slot keeps the code type."""
+def test_the_code_of_an_italian_province_in_the_region_slot_has_the_code_type():
+    """Item S12 of batch 5, conflict 3 (in place of lead decision 12 of gate G3; blind read of pilot 5: 'RN' in
+    'ADR;TYPE=home:;;Via San Pietro, 49/A;Rimini;RN;47921;Italia', LOCATION, ruled the wrong class). The region slot of an Italian address
+    holds the code of the province (NU, MI), a unit below the first level. The slot decides the class of a letter code: the code is a
+    value of the code type with the class REGION_OR_COUNTRY, as the class texts say, and no piece of the address is a
+    district_or_county. The code of the country in the country slot keeps the code type."""
     slots = Counter()
     for context, made in draw("address_structured_syntax", "IT", "form", seed=12, count=300):
         province = common.home(context).place["region"]
@@ -2407,16 +2410,18 @@ def test_the_code_of_an_italian_province_in_the_region_slot_is_a_location():
             piece = made.text[part.start:part.end]
             if piece.upper() == province:
                 slots[part.entity_type, part.label_class] += 1
-            assert part.entity_type != CODE_TYPE or piece.upper() == "ITA", made
-    assert set(slots) == {("district_or_county", "LOCATION")} and slots["district_or_county", "LOCATION"] > 150, slots
+            assert part.entity_type != CODE_TYPE or piece.upper() in (province, "ITA"), made
+            assert part.entity_type != "district_or_county", made
+    assert set(slots) == {(CODE_TYPE, "REGION_OR_COUNTRY")} and slots[CODE_TYPE, "REGION_OR_COUNTRY"] > 150, slots
 
 
 def test_only_italy_writes_the_code_of_a_unit_below_the_first_level_in_the_region_slot():
-    """Lead decision 12, the other countries of the slot. The place links say what a letter code of the place pool names: a region with one
+    """Item S12 of batch 5, every country of the slot. The place links say what a letter code of the place pool names: a region with one
     code has its own code (OH for Ohio), a region with several codes has the codes of its smaller units (MI and BG in Lombardia). Only
     Italian places have a code of a smaller unit, and no place lies in a region below the first level that has a code of its own (a
     territory of the United States). In Italy every code is the code of a province, also AO (the one province of the Valle d'Aosta): the
-    slot is the province of the address. A code of every other country names a first-level region and keeps the code type."""
+    slot is the province of the address. A code of every other country names a first-level region. Every letter code of the slot has the
+    code type: the slot decides, not the level of the unit."""
     from piily.synth import gazetteer
 
     below, types = Counter(), Counter()
@@ -2432,14 +2437,14 @@ def test_only_italy_writes_the_code_of_a_unit_below_the_first_level_in_the_regio
     assert {country for country, count in below.items() if count} == CODE_BELOW_FIRST_LEVEL and below["IT"] > 100, below
     coded = {country for country, _ in types}
     assert coded == {"US", "AU", "CA", "QC", "CH_FR", "CH_DE", "IT", "BR", "CO"}, coded
-    assert {key for key in types if key[0] == "IT"} == {("IT", "district_or_county")}, types
-    assert {entity_type for (country, entity_type) in types if country != "IT"} == {CODE_TYPE}, types
+    assert set(types) == {(country, CODE_TYPE) for country in coded}, types
     # the shape of a letter code is defined in the pool builder and again in makers/contact.py (the builder imports the makers): the two stay equal
     from piily.synth import wide_pools
 
     assert contact.PLACE_CODE.pattern == wide_pools.PLACE_CODE.pattern == PLACE_CODE
     aosta, ohio, jalisco = common.Area("Valle d'Aosta", "AO", (), "", ()), common.Area("Ohio", "OH", (), "", ()), common.Area("Jalisco", "JAL", (), "", ())
-    assert contact._region_slot_type("AO", "IT", aosta) == "district_or_county" and contact._region_slot_type("OH", "US", ohio) == CODE_TYPE
+    assert contact._region_slot_type("AO", "IT", aosta) == CODE_TYPE and contact._region_slot_type("OH", "US", ohio) == CODE_TYPE
+    assert not hasattr(contact, "SMALLER_UNIT_CODES")  # no country has a rule of its own for a letter code
     assert contact._region_slot_type("Jal.", "MX", jalisco) == CODE_TYPE and contact._region_slot_type("Lombardia", "IT", aosta) == "region_or_state"
 
 

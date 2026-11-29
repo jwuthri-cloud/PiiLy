@@ -147,7 +147,9 @@ def test_every_value_follows_the_sheet_format(sheets):
             if not value.pieces:  # a look-alike
                 assert value.match == "every_occurrence" and not value.forms and not value.insert and value.person is None
                 continue
-            assert value.match == entity.match and value.name == entity.name
+            # final step, item 5: the form of payment of a reservation is the one value that is placed although its entity type is not
+            placed_form = value.entity_type == "payment_card_number" and value.format == registry_finance.FOP_CARD_FORMAT
+            assert value.match == ("placed_occurrence" if placed_form else entity.match) and value.name == entity.name
             assert value.person is None or 0 <= value.person < len(sheet.persons)
             if wide_write.is_placed(value) and wide_write.is_written(value):
                 # (lead decision B16: the unit of an address stands alone under the tag of a file of a fixed syntax; the tag line is its carrier)
@@ -620,7 +622,8 @@ def test_variations_fit_the_sheet(sheets):
     negatives = sum(1 for sheet in in_place if any("it has the shape of another value" in value.name for value in sheet.values) or "REFERENCE_NUMBER" in classes_of(sheet))
     assert 0.3 * len(in_place) <= negatives <= 0.75 * len(in_place), (negatives, len(in_place))
     for sheet in sheets:
-        classes, pieces = classes_of(sheet), [piece for value in sheet.values for piece in value.pieces]
+        pieces = variation_pieces(sheet)
+        classes = {piece.label_class for piece in pieces}
         for variation in map(taxonomy.VARIATION.get, sheet.writer_variations + sheet.post_variations):
             if variation.id != "sensitive_term_without_person" and variation.id not in wide_sheets.LAYOUT_VARIATIONS:
                 assert variation.applies_to == taxonomy.EVERY_CLASS or classes & set(variation.applies_to), (sheet.id, variation.id)
@@ -780,20 +783,28 @@ def test_a_list_holds_columns_that_are_not_personal_data(sheets):
     assert not any(column.where & wide_sheets.NO_PLAIN_COLUMNS for column in wide_sheets.PLAIN_COLUMNS)
 
 
+def plain_places_hold(block, where) -> None:
+    """The places of the plain cells of a block (Block.plain): in the order of the text, none over a piece or over another cell, each
+    a written cell of one line under the English header of a plain column."""
+    headers = {column.labels["en"] for column in wide_sheets.PLAIN_COLUMNS}
+    places = sorted([(cell.start, cell.end) for cell in block.plain] + [(piece.start, piece.end) for piece in block.pieces])
+    assert [(cell.start, cell.end) for cell in block.plain] == sorted((cell.start, cell.end) for cell in block.plain), where
+    assert all(first_end <= start for (_, first_end), (start, _) in zip(places, places[1:])), where  # no cell overlaps a piece or a cell
+    for cell in block.plain:
+        written = block.text[cell.start:cell.end]
+        assert written and written == written.strip() and "\n" not in written and cell.column in headers, (where, written, cell.column)
+
+
 def test_a_block_gives_the_place_of_every_cell_of_a_plain_column(sheets, tmp_path):
     """Lead item C15: the cells of the columns that are not personal data (PLAIN_COLUMNS) are no values of the sheet, so the writer side
-    could not tell where they stand (a row number, a quantity, a sequence number of 12 digits without a label). Block.plain gives the
-    place of each in the text of the block and the English header of its column."""
-    headers = {column.labels["en"] for column in wide_sheets.PLAIN_COLUMNS}
+    could not tell where they stand (a row number, a quantity, a sequence number without a label). Block.plain gives the place of each
+    in the text of the block and the English header of its column. The XML block is shown on drafts of the one XML document type with
+    plain columns of its own (retail_product_feed_xml: a schema file takes no column of any list): the plan of the fixture holds 2 or
+    3 sheets of it, and after a change of the pools none of them had a plain cell (gate 2 of batch 5)."""
     cells = 0
     for sheet in sheets:
         for block in sheet.blocks:
-            places = sorted([(cell.start, cell.end) for cell in block.plain] + [(piece.start, piece.end) for piece in block.pieces])
-            assert [(cell.start, cell.end) for cell in block.plain] == sorted((cell.start, cell.end) for cell in block.plain), sheet.id
-            assert all(first_end <= start for (_, first_end), (start, _) in zip(places, places[1:])), sheet.id  # no cell overlaps a piece or a cell
-            for cell in block.plain:
-                written = block.text[cell.start:cell.end]
-                assert written and written == written.strip() and "\n" not in written and cell.column in headers, (sheet.id, written, cell.column)
+            plain_places_hold(block, sheet.id)
             cells += len(block.plain)
         if layout_of(sheet) == "csv" and sheet.document_type not in wide_sheets.NO_PLAIN_COLUMNS:
             block = sheet.blocks[0]
@@ -805,22 +816,27 @@ def test_a_block_gives_the_place_of_every_cell_of_a_plain_column(sheets, tmp_pat
             assert Counter(cell for column in plain for cell in column if cell) == Counter(block.text[cell.start:cell.end] for cell in block.plain), sheet.id
     assert cells >= 3000, cells
     with_cells = [sheet for sheet in sheets if any(block.plain for block in sheet.blocks)]
-    assert {layout_of(sheet) for sheet in with_cells} >= {"csv", "table", "json", "xml"}
+    assert {layout_of(sheet) for sheet in with_cells} >= {"csv", "table", "json"}
     write_sheets(tmp_path / "sheets.jsonl", with_cells[:20])
     assert [sheet.blocks for sheet in read_sheets(tmp_path / "sheets.jsonl")] == [sheet.blocks for sheet in with_cells[:20]]
     pools = train_sheets.load_pools()
-    for document_id, country, lang in (("education_class_roster", "GB", "en"), ("telecom_call_detail_records", "DE", "de"), ("banking_statement", "IT", "it")):
+    with_cells_by_layout = Counter()
+    for document_id, country, lang, kind in (("education_class_roster", "GB", "en", "named"), ("telecom_call_detail_records", "DE", "de", "named"),
+                                             ("banking_statement", "IT", "it", "named"), ("retail_product_feed_xml", "FR", "fr", "no_person")):
         for seed in range(30):
-            draft = wide_sheets._Draft(random.Random(seed), wide_sheets.Quota.of(lang, 100, {}), country, taxonomy.DOCUMENT[document_id], "named", pools[country], wide_sheets.ADULT)
+            draft = wide_sheets._Draft(random.Random(seed), wide_sheets.Quota.of(lang, 100, {}), country, taxonomy.DOCUMENT[document_id], kind, pools[country], wide_sheets.ADULT)
             draft.fill()
             if not draft.complete():
                 continue
             block = draft._block()
+            plain_places_hold(block, (document_id, seed))
+            with_cells_by_layout[draft.layout] += bool(block.plain)
             for column, _, column_cells in draft.plain:
                 written = [block.text[cell.start:cell.end] for cell in block.plain if cell.column == column.labels["en"]]
                 assert len(written) == len(column_cells), (document_id, seed, column.labels["en"])
                 if draft.layout not in ESCAPING:
                     assert sorted(written) == sorted(column_cells), (document_id, seed)
+    assert with_cells_by_layout["xml"] >= 10, with_cells_by_layout  # 21 of the 30 drafts of the product feed
 
 
 FIELD_KINDS ={"form": {"form", "key_value"}, "list": {"table", "csv"}}
@@ -2972,6 +2988,9 @@ def test_the_twin_of_a_long_access_code_names_no_file_of_a_person():
     kind = look.name.partition("(")[0]
     assert re.search(r"\b(batch|lot|form)\b", kind) and "9 digits" in kind and not re.search(r"\b(record|file|dossier|case|account)\b", kind), look.name
     assert "neutral word" not in look.hint and all(words in look.hint for words in ("batch", "lot", "form", "never as the file, the record", "'my' or 'your'", "routing"))
+    # Item S10 of batch 5 (pilot 5: 3 of 51 twins read wrong, all in documents without goods or a form): the two forms of the failure
+    assert "never as the number under which a request or a message is registered" in look.hint and "never after 'Ref.'" in look.hint
+    assert wide_sheets._shown_name(look).endswith(look.hint) and look.name == wide_sheets.NINE_DIGIT_NAME  # the sheet of every twin shows the hint
     assert not re.search(r"record|files|ticket|claim", wide_sheets.LOOKALIKE_WORDS[look.name].pattern)
     assert taxonomy.TWINS["access_code_long"] == look.name
     assert "record id" in cues_of_labelled_types()  # why "record" is no neutral word
@@ -3079,6 +3098,16 @@ def test_every_sheet_with_a_labelled_twin_type_holds_its_neighbour(sheets):
     civil = held["civil_registry_record_number", "authority_file_number"] + held["civil_registry_record_number", "court_case_number"]
     assert civil >= 2 and not [key for key in missing if key[0] == "civil_registry_record_number"], (held, missing)  # every civil record has its neighbour
     assert wide_sheets.TWIN_STAND_INS == {"court_case_number": "authority_file_number"}
+    # Item M3 of batch 5 (pilot 5: 13 of 98 travel twin sheets had a ticket word in the cue of the neighbour; "Ticket-Nr." beside a
+    # travel ticket reads as the travel reference, which is masked, and the span is REFERENCE_NUMBER): on a sheet with a travel type
+    # of the table the order number is never in the format of a support ticket and no cue of it holds a word for one.
+    travel = {type_id for type_id, twin in taxonomy.LABELLED_TWINS.items() if twin == "order_invoice_ticket_number"}
+    assert travel == {"flight_booking_reference", "eticket_number", "travel_booking_reference", "rail_or_bus_ticket_number"}
+    neighbours = [(sheet.id, sheet.document_type, value.format, value.cue) for sheet in sheets if travel & {value.entity_type for value in sheet.values if value.pieces}
+                  for value in sheet.values if value.entity_type == "order_invoice_ticket_number" and value.pieces]
+    ticket_word = re.compile(r"(?i)ticket|incidencia|vorgang|chamado")
+    assert len(neighbours) >= 40 and {form for _, _, form, _ in neighbours} >= {"order", "invoice"}, len(neighbours)
+    assert not [neighbour for neighbour in neighbours if neighbour[2] in ("ticket", "ITSM") or ticket_word.search(neighbour[3])]
     assert taxonomy.ENTITY["authority_file_number"].label_class == taxonomy.ENTITY["court_case_number"].label_class == "CASE_NUMBER"
     assert wide_sheets.labelled_twins("civil_registry_record_number", "DE", "de")[0] == "court_case_number"  # the named type goes first
     assert wide_sheets.labelled_twins("civil_registry_record_number", "FR", "fr")[0] == "court_case_number"  # France has a court file number since wave 3
@@ -3366,6 +3395,7 @@ def test_a_bare_value_stands_on_a_chat_and_a_prompt_too_and_the_plan_steers_its_
 
 
 @pytest.mark.parametrize("document_id, country, least, most", [("banking_swift_mt103", "GB", 3, 8), ("banking_swift_mt103", "DE", 3, 8),
+                                                               ("banking_mt940_statement", "GB", 3, 8), ("banking_mt940_statement", "FR", 3, 8),
                                                                ("banking_iso20022_file", "FR", 1, 1), ("company_edi_order_message", "IT", 2, 5)])
 def test_a_bank_or_trade_message_holds_its_plain_numbers(document_id, country, least, most):
     """Decisions D40 B2 and B4: the statement number, the sequence numbers and the control totals of a message have no label. The sheet
@@ -3375,7 +3405,11 @@ def test_a_bank_or_trade_message_holds_its_plain_numbers(document_id, country, l
     and 74 of 112 MT940 sheets a release code in the form of EDIFACT), so a sheet holds as many as its message type has: 3 to 5. An ISO
     20022 file holds 2 (the control sum, and the number of transactions as the count of the records of its block:
     wide_sheets.RECORD_COUNTS): its message id and batch id have a label since wave 3 (lead decision B12;
-    test_the_message_id_and_the_batch_id_of_a_payment_file_have_a_label)."""
+    test_the_message_id_and_the_batch_id_of_a_payment_file_have_a_label).
+    Item M1 of batch 5 (pilot 5: MT103 1 of 22 and MT940 3 of 24 accepted; 39 of 42 rejects came from the plain number "session
+    number and sequence number of the basic header", which asked for block 1 and gave no bank code for it): no plain number names
+    the basic header. The sheet of an MT103 and of an MT940 gives the line of blocks 1 and 2 whole, as its first value: a labelled
+    value under the tag "{1:" with the bank code of the sender and of the receiver as its two pieces, BANK_ROUTING_CODE."""
     assert wide_sheets.MESSAGE_NUMBER_COUNTS[document_id] == (least, most)
     own = {name + wide_sheets.MESSAGE_NUMBER_NOTE for name, _, _ in wide_sheets.MESSAGE_NUMBERS[document_id]}
     if document_id in wide_sheets.RECORD_COUNTS:
@@ -3389,8 +3423,24 @@ def test_a_bank_or_trade_message_holds_its_plain_numbers(document_id, country, l
             continue
         draft.add_lookalikes()
         draft.add_message_numbers()
+        draft.add_swift_header()
         sheet = draft.sheet("s", frozenset())
         wide_write.check_sheet(sheet)
+        headers = [value for value in sheet.values if value.format == registry_finance.SWIFT_HEADER_FORMAT or value.cue == "{1:"]
+        assert not [value.name for value in sheet.values if "basic header" in value.name or "block 1" in value.name], seed
+        if document_id in ("banking_swift_mt103", "banking_mt940_statement"):
+            header = sheet.values[0]
+            assert headers == [header] and (header.entity_type, header.name, header.cue) == ("bic_swift", "BIC / SWIFT code", "{1:"), seed
+            message = "103" if document_id == "banking_swift_mt103" else "940"
+            assert re.fullmatch(rf"\{{1:F01[A-Z]{{6}}[A-Z0-9]{{2}}[A-Z]XXX\d{{10}}\}}\{{2:I{message}[A-Z]{{6}}[A-Z0-9]{{2}}XXXXN\}}", header.text) and len(header.text) == 50, header.text
+            assert [(piece.start, piece.end, piece.label_class, piece.entity_type) for piece in header.pieces] == [
+                (6, 14, "BANK_ROUTING_CODE", "bic_swift"), (36, 44, "BANK_ROUTING_CODE", "bic_swift")]
+            assert header.match == "every_occurrence" and header.block is None and not header.insert and header.person is None and header.required
+            sender, receiver = header.text[6:14], header.text[36:44]
+            # two codes, and each a value of its own: no other string of the sheet holds one (a code of 11 characters with the same start)
+            assert sender != receiver and not [value.text for value in sheet.values[1:] if sender in value.text.upper() or receiver in value.text.upper()], seed
+        else:
+            assert not headers, seed
         numbers = [value for value in sheet.values if is_message_number(value, sheet)]
         assert least <= len(numbers) <= most and len({value.text for value in numbers}) == len(numbers), (seed, len(numbers))
         assert all(value.required and value.block is None and not value.pieces for value in numbers)
@@ -3404,6 +3454,32 @@ def test_a_bank_or_trade_message_holds_its_plain_numbers(document_id, country, l
     assert "travel_pnr_dump" not in wide_sheets.MESSAGE_NUMBER_COUNTS and not is_message_number(numbers[0], replace(sheet, document_type="travel_pnr_dump"))
 
 
+def test_the_header_line_of_a_swift_message_is_made_again_a_few_times_only(monkeypatch):
+    """Review of batch 5, item M1: add_swift_header made the line again while one of its two codes stood inside a string of the
+    sheet, without a limit: a maker that gives one bank code only (a country with one code) would hang the build and raise
+    nothing. The line is made KIND_TRIES times at most, like every other value that is made again; then the build stops with an
+    error that names the document type. A sheet without such a string still takes the first line."""
+    draft = draft_of("banking_swift_mt103", "GB", 0)
+    context = wide_sheets.Context(draft.lang, draft.country, draft.layout, draft.people[0], draft.pools, draft.today, document_type=draft.document.id)
+    fixed = registry_finance.swift_header(random.Random(7), context)
+    calls = []
+
+    def one_code_only(rng, context):
+        calls.append(context.document_type)
+        assert len(calls) <= wide_sheets.KIND_TRIES, "the header line is made again without a limit"
+        return fixed
+
+    monkeypatch.setattr(registry_finance, "swift_header", one_code_only)
+    draft.add_swift_header()  # no string of the sheet holds a code of the line: the first line is taken
+    assert len(calls) == 1 and draft.values[0].made is fixed
+    again = draft_of("banking_swift_mt103", "GB", 0)
+    again.taken[fixed.text[fixed.parts[0].start:fixed.parts[0].end].casefold() + "xxx"] = "BANK_ROUTING_CODE"  # the code of 11 characters of the same bank
+    calls.clear()
+    with pytest.raises(RuntimeError, match=rf"banking_swift_mt103: no header line of {wide_sheets.KIND_TRIES} has two bank codes of its own"):
+        again.add_swift_header()
+    assert len(calls) == wide_sheets.KIND_TRIES and not again.values
+
+
 def test_the_plain_numbers_of_a_message_are_fields_of_its_message_type():
     """Review of build round 5: the plain numbers went by the first word of the syntax, so a customer transfer (MT103) held the
     statement number (tag :28C:) and the entry reference (tag :61:) of a statement, and every syntax held a check sum, a batch
@@ -3414,6 +3490,10 @@ def test_the_plain_numbers_of_a_message_are_fields_of_its_message_type():
     assert all("article" in name for name in numbers["retail_article_master_file"]) and len(numbers["retail_article_master_file"]) == 6
     assert not [name for name in numbers["banking_swift_mt103"] if ":28C:" in name or ":61:" in name]
     assert any(":28C:" in name for name in numbers["banking_mt940_statement"]) and any(":61:" in name for name in numbers["banking_mt940_statement"])
+    # Item M2 of batch 5 (pilot 5: 8 of 24 MT940 texts invented a second "//" reference): the sheet gives one bank reference, and
+    # its name says that only one :61: line takes it
+    assert [name for name in numbers["banking_mt940_statement"] if "//" in name] == ["bank reference of one entry (the code after // on one :61: line only)"]
+    assert not [name for document_id, names in numbers.items() for name in names if "//" in name and document_id != "banking_mt940_statement"]
     assert all("record" in name for name in numbers["banking_bai2_file"]) and all("segment" in name for name in numbers["company_edi_order_message"])
     assert not [name for names in numbers.values() for name in names if "batch or of the run" in name or "release code" in name or "check sum of the file" in name]
     assert numbers["banking_swift_mt103"] & numbers["banking_mt940_statement"] and not numbers["banking_swift_mt103"] & numbers["banking_bai2_file"]
@@ -3437,7 +3517,7 @@ def test_the_exports_of_payments_and_crypto_hold_plain_number_columns():
         columns = {column.labels["en"]: column for column in wide_sheets.PLAIN_COLUMNS if document_id in column.where}
         assert labels <= set(columns), (document_id, sorted(columns))
         sequence = columns["Seq. no."].values(rng, "en", "GB", 6)
-        assert all(re.fullmatch(r"\d{12}", cell) for cell in sequence) and [int(cell) - int(sequence[0]) for cell in sequence] == list(range(6))
+        assert all(re.fullmatch(r"\d{6}", cell) for cell in sequence) and [int(cell) - int(sequence[0]) for cell in sequence] == list(range(6))
         assert all(re.fullmatch(r"\d+\.\d\d", cell) for cell in columns["Amount"].values(rng, "de", "DE", 6))  # no currency sign and no code
     assert all(re.fullmatch(r"0x[0-9a-f]{64}", cell) for cell in columns_of_document("crypto_tax_report")["Tx hash"].values(rng, "en", "US", 5))
     seen = Counter()
@@ -3450,6 +3530,36 @@ def test_the_exports_of_payments_and_crypto_hold_plain_number_columns():
 
 def columns_of_document(document_id: str) -> dict:
     return {column.labels["en"]: column for column in wide_sheets.PLAIN_COLUMNS if document_id in column.where}
+
+
+def test_the_sequence_numbers_of_an_export_are_a_short_running_counter():
+    """Item S2 of batch 5 (pilot 5: 19 of 47 sheets with the column "Seq. no." were rejected through the reviewer, and 28 accepted
+    documents held 145 such cells without a label): the cell had 12 digits from a random start and stood beside a labelled reference
+    column, so it read as a reference. It is a counter of the file: 6 digits with leading zeros, a low start (000001 to 004000),
+    each cell one more than the cell before it, also in the block, whose rows stand in the order of time."""
+    rng = random.Random(5)
+    starts = set()
+    for rows in (1, 6, 40):
+        for _ in range(200):
+            cells = wide_sheets._sequence_numbers(rng, "en", "GB", rows)
+            assert all(re.fullmatch(r"\d{6}", cell) for cell in cells) and 1 <= int(cells[0]) <= 4000, cells
+            assert [int(cell) for cell in cells] == list(range(int(cells[0]), int(cells[0]) + rows)), cells
+            starts.add(cells[0])
+    assert len(starts) >= 400  # the start is drawn: no two files of a set need the same counter
+    blocks, sorted_blocks = 0, 0
+    for document_id in ("payments_settlement_report", "payments_subscription_export", "crypto_tax_report"):
+        for seed in range(40):
+            draft = draft_of(document_id, "GB", seed)
+            draft.fill()
+            if not draft.complete() or not any(column.labels["en"] == "Seq. no." for column, _, _ in draft.plain):
+                continue
+            drawn = next(cells for column, _, cells in draft.plain if column.labels["en"] == "Seq. no.")
+            block = draft.sheet("s", frozenset()).blocks[0]
+            written = [block.text[cell.start:cell.end] for cell in block.plain if cell.column == "Seq. no."]
+            assert len(written) >= 2 and written == drawn, (document_id, seed, written)  # one after the other, from the first record to the last
+            blocks += 1
+            sorted_blocks += draft._in_time_order(draft._block_rows(), [value for value in draft.values if draft._in_block(value)]) != draft._block_rows()
+    assert blocks >= 15 and sorted_blocks >= 3, (blocks, sorted_blocks)  # also in a block whose rows the sheet put in the order of time
 
 
 def test_an_email_address_in_words_shows_its_sheet_variation():
@@ -3524,8 +3634,9 @@ def test_an_opinion_holds_four_to_ten_citations_and_a_name_in_capitals():
             titles = wide_sheets.HEADING_TITLES[sheet.lang]
             headings = [value for value in sheet.values if value.entity_type == "person_family_name" and value.text.startswith(titles)]
             assert len(headings) == 1 and headings[0].format == "upper case" and headings[0].text.isupper(), (country, seed)
-            piece, judge = headings[0].pieces[0], sheet.persons[headings[0].person]
-            assert piece.label_class == "PERSON_NAME" and headings[0].text[piece.start:piece.end] == judge.family.upper(), (country, seed)  # the title stays outside
+            (title, piece), judge = headings[0].pieces, sheet.persons[headings[0].person]
+            assert piece.label_class == "PERSON_NAME" and headings[0].text[piece.start:piece.end] == judge.family.upper(), (country, seed)
+            assert title.label_class == "OCCUPATION" and title.start == 0 and titles[judge.sex == "F"].startswith(headings[0].text[:title.end]), (country, seed)  # final step, item 6
             assert headings[0].text[:piece.start - 1] == titles[judge.sex == "F"] and "advocate general" in judge.role and headings[0].person != 0, (country, seed)
             assert draft.per_family[None, "CASE_NUMBER"] == 2 and {"court_case_number", "public_body_name"} <= {value.entity_type for value in sheet.values}
             assert sheet.words >= 8 * len(cited) and datetime.date.fromisoformat(sheet.date).year >= 2022 and has_masked_value(sheet)
@@ -3578,17 +3689,24 @@ def test_the_date_of_some_letters_and_decisions_is_long_ago(monkeypatch):
     # the citations of the two legal types hold an ECLI code, which no text before 2014 printed; a SEPA mandate is of 2009 or later
     assert wide_sheets.NEVER_OLD == {"legal_case_law_opinion", "legal_citation_rows", "banking_sepa_mandate"}
     rng = random.Random(5)
-    dates = [wide_sheets.document_date(rng, judgment, wide_sheets.ADULT, "GB", "en") for _ in range(8000)]
+    # Item S8 of batch 5: a judgment always names a public body, and such a name stands on no sheet before 1990 (LAW_BOUND_TYPES), so
+    # its dates of long ago run from 1990 to 2015. A will holds no such value: its dates run from 1970, as those of the judgment did.
+    will = taxonomy.DOCUMENT["legal_will"]
+    assert wide_sheets.can_be_old(will.id) and wide_sheets.first_old_year(will.id, "GB", "en") == 0 and wide_sheets.first_old_year(judgment.id, "GB", "en") == 1990
+    dates = [wide_sheets.document_date(rng, will, wide_sheets.ADULT, "GB", "en") for _ in range(8000)]
     old = [date for date in dates if date.year <= 2015]
     assert 0.135 <= len(old) / len(dates) <= 0.165 and min(old).year == 1970 and max(old).year == 2015, len(old)
     assert min(date for date in dates if date.year > 2015) >= wide_sheets.DATE_START and len({date.year for date in old}) == 46
     assert all(wide_sheets.document_date(rng, chat, wide_sheets.ADULT, "GB", "en") >= wide_sheets.DATE_START for _ in range(3000))
+    decided = [wide_sheets.document_date(rng, judgment, wide_sheets.ADULT, "GB", "en") for _ in range(8000)]
+    long_ago = [date for date in decided if date.year <= 2015]
+    assert 0.135 <= len(long_ago) / len(decided) <= 0.165 and min(long_ago).year == 1990 and max(long_ago).year == 2015 and len({date.year for date in long_ago}) == 26
     # no person is born before the oldest person of a sheet of today (the makers know no earlier birth): a document about a person of
     # 62 years or more is old from 1985 on
     assert wide_sheets.OLDEST_BIRTH == datetime.date(1922, 1, 1)
-    pension = [wide_sheets.document_date(rng, judgment, (62, 95), "GB", "en") for _ in range(4000)]
+    pension = [wide_sheets.document_date(rng, will, (62, 95), "GB", "en") for _ in range(4000)]
     assert 1985 == min(date.year for date in pension) and 0.12 <= sum(date.year <= 2015 for date in pension) / 4000 <= 0.18
-    assert all(wide_sheets.document_date(rng, judgment, (95, 99), "GB", "en") >= wide_sheets.DATE_START for _ in range(500))
+    assert all(wide_sheets.document_date(rng, will, (95, 99), "GB", "en") >= wide_sheets.DATE_START for _ in range(500))
     monkeypatch.setattr(wide_sheets, "OLD_DATE_SHARE", 1.0)
     built, classes = 0, Counter()
     for country in ("GB", "FR", "DE", "ES", "IT", "BR"):
@@ -4117,6 +4235,29 @@ def test_the_drafts_of_an_mt103_are_complete():
     assert "bic_swift" in taxonomy.MUST_HOLD["banking_swift_mt103"] and wide_sheets.NEEDS["bic_swift"] == makers.AFTER["bic_swift"]
 
 
+@pytest.mark.parametrize("document_id", ["payments_card_receipt", "pharmacy_dispensing_label", "logistics_shipping_label"])
+def test_a_printed_card_of_a_short_text_is_no_message_of_a_person(document_id):
+    """Item S9 of batch 5 (pilot 5: 2 of 16 pharmacy labels were dictated speech or a pick-up message, 9 of 16 had a casual or
+    hurried register): the label of a pharmacy, the receipt of a card payment and a shipping label are printed by a shop or a
+    pharmacy. Their sheets take no variation of speech recognition and a formal or neutral register, like the rows of a printed
+    text (wide_sheets.PRINTED_ROWS)."""
+    assert wide_sheets.PRINTED_CARDS == {"payments_card_receipt", "pharmacy_dispensing_label", "logistics_shipping_label"}
+    assert wide_sheets.PRINTED_CARDS <= set(taxonomy.CARD_DOCUMENTS) and not wide_sheets.PRINTED_CARDS & wide_sheets.PRINTED_ROWS
+    assert all(taxonomy.DOCUMENT[card].layout == "short_text" for card in wide_sheets.PRINTED_CARDS)
+    assert "short_text" in wide_sheets.SPEECH_LAYOUTS and "short_text" in wide_sheets.LOOSE_REGISTER_LAYOUTS  # why the two rules are needed
+    registers = Counter()
+    for country in ("GB", "FR", "DE"):
+        for seed in range(30):
+            draft = draft_of(document_id, country, seed)
+            draft.fill()
+            if not draft.complete():
+                continue
+            sheet = draft.sheet("s", frozenset())
+            assert "speech_recognition_style" not in sheet.writer_variations + sheet.post_variations, (country, seed)
+            registers[re.search(r" Register: ([^.]+)\.$", sheet.topic).group(1)] += 1
+    assert set(registers) == {"formal", "neutral"} and sum(registers.values()) >= 60, registers
+
+
 def test_no_helper_of_the_twins_is_left_without_a_caller():
     """Task 17 of gate G3: wide_sheets.labelled_twin had no caller under src/ (the draw reads labelled_twins)."""
     assert not hasattr(wide_sheets, "labelled_twin")
@@ -4130,6 +4271,77 @@ def old_drafts(countries=("GB", "FR", "ES", "DE", "IT", "PT", "CH_DE", "US")):
         for place, country in enumerate(countries):
             if not document.countries or country in document.countries:
                 yield draft_of(document.id, country, seed=len(countries) * index + place, kind="no_person" if document.no_person else "named")
+
+
+# Item S8 of batch 5: the first years that the lead's check of pilot 5 took from a dated source
+# (results/logs/wide_r2_6k/lead_g4/pilot5_lead_verify.json, result "old-sheets-years").
+LATER_TYPES = {"br_rnm": 2018, "au_ahpra": 2010, "animal_microchip_number": 1996, "phone_pt": 1999}
+LAW_BOUND = {"public_body_name", "legal_capacity_status", "care_directive_or_donor_status", "benefit_received", "immigration_status", "gender_identity"}
+LATER_FORMATS = {"lab_or_billing_code": {"LOINC": 1994}, "plate_pt": {"since 2020": 2020, "2005-2020": 2005}, "co_cedula_extranjeria": {"PPT": 2021}}
+REAL_SIGN = re.compile(r"R\$|\bBRL\b|\breais\b", re.IGNORECASE)
+
+
+def later_things(type_id: str, made, year: int) -> list[str]:
+    """What a made value holds that no paper of the year could hold, by the years of item S8: a type, a format, a cue word, a currency."""
+    found = [part.entity_type for part in makers.pieces(type_id, made) if max(LATER_TYPES.get(part.entity_type, 0), 1990 * (part.entity_type in LAW_BOUND)) > year]
+    found += [start for start, first in LATER_FORMATS.get(type_id, {}).items() if made.format.startswith(start) and first > year]
+    if type_id == "us_immigration_number" and "uscis" in f"{made.cue} {made.text}".casefold() and year < 2003:
+        found.append("USCIS")
+    if taxonomy.ENTITY[type_id].label_class in ("INCOME", "AMOUNT") and REAL_SIGN.search(made.text) and year < 1994:
+        found.append("R$")
+    return found
+
+
+def test_an_old_sheet_holds_no_type_format_cue_or_currency_of_a_later_year(monkeypatch):
+    """Item S8 of batch 5 (pilot 5, bound 14c: 19 of 51 old sheets held a later thing, every one from the sheet). The cheap part:
+    four more types with a first year, the first year of four formats (the LOINC code, the two forms of a Portuguese plate, the
+    PPT of Colombia), no cue with "USCIS" before 2003, no amount in reais before 1994, and no name of a public body and no term
+    of five lists that follow the law of today (legal capacity, care directive, benefit, immigration status, gender identity) on
+    a sheet before 1990. The years are those of the lead file; no source was opened in this batch."""
+    assert {type_id: wide_sheets.FIRST_YEARS[type_id] for type_id in LATER_TYPES} == LATER_TYPES
+    assert wide_sheets.FORMAT_YEARS == LATER_FORMATS and wide_sheets.CUE_YEARS == {"us_immigration_number": {"USCIS": 2003}}
+    assert wide_sheets.LAW_BOUND_TYPES == LAW_BOUND and wide_sheets.LAW_BOUND_YEAR == 1990 and wide_sheets.REAL_YEAR == 1994
+    assert all(wide_sheets.first_year(type_id) == 1990 for type_id in LAW_BOUND) and all(wide_sheets.first_year(type_id) == year for type_id, year in LATER_TYPES.items())
+    for text, named in (("R$ 425", True), ("R$425,00", True), ("425 reais", True), ("BRL 425.00", True), ("425 pesos", False), ("EUR 425", False), ("um valor real", False)):
+        assert bool(wide_sheets.REAL.search(text)) == named, text
+    # one made value: the year of its format, of the word of its cue, of its currency
+    form = makers.Made("AB-48-KT", 0, 8, "since 2020", "Matrícula")
+    assert wide_sheets._Draft._first_year("plate_pt", form) == 2020 and wide_sheets._Draft._first_year("plate_pt", replace(form, format="2005-2020")) == 2005
+    assert wide_sheets._Draft._first_year("lab_or_billing_code", makers.Made("LOINC 4548-4", 6, 12, "LOINC, 3 to 5 digits + hyphen + check digit", "LOINC")) == 1994
+    assert wide_sheets._Draft._first_year("lab_or_billing_code", makers.Made("ATC A10BA02", 4, 11, "ATC, 7 characters", "ATC")) == 0
+    assert wide_sheets._Draft._first_year("co_cedula_extranjeria", makers.Made("4829175", 0, 7, "PPT (permiso por protección temporal), up to 8 digits, 7 usual", "PPT")) == 2021
+    number = makers.Made("A208456913", 0, 10, "A-Number", "USCIS number")
+    assert wide_sheets._Draft._first_year("us_immigration_number", number) == 2003 and wide_sheets._Draft._first_year("us_immigration_number", replace(number, cue="A-Number")) == 0
+    assert wide_sheets._Draft._first_year("us_immigration_number", makers.Made("USCIS# A208456913", 7, 17, "A-Number", "A-Number")) == 2003
+    assert wide_sheets._Draft._first_year("salary_or_income", makers.Made("R$ 4.250,00", 0, 11, "monthly", "Salário")) == 1994
+    assert wide_sheets._Draft._first_year("salary_or_income", makers.Made("$ 4,250.00", 0, 10, "monthly", "Salary")) == 0
+    # the date of long ago of a sheet is not before what its document type always holds: a plate of Portugal has no format before 2005
+    assert wide_sheets.first_old_year("public_vehicle_registration", "PT", "pt") == 2005 and wide_sheets.first_old_year("public_vehicle_registration", "GB", "en") == 0
+    assert wide_sheets.first_old_year("payroll_payslip_pdf_text", "BR", "pt") == 1994 and wide_sheets.first_old_year("family_vet_record", "GB", "en") == 1996
+    assert wide_sheets.first_old_year("legal_guardianship_order", "GB", "en") == 1990
+    monkeypatch.setattr(wide_sheets, "OLD_DATE_SHARE", 1.0)
+    seen = Counter()
+    for draft in old_drafts(("BR", "CO", "AU", "PT", "US")):
+        year = draft.today.year
+        draft.fill()
+        seen["drafts"] += 1
+        if not draft.complete():
+            continue
+        seen["complete"] += 1
+        for value in draft.values:
+            assert not later_things(value.type_id, value.made, year), (draft.document.id, draft.country, year, value.type_id, value.made.format, value.made.cue, value.made.text)
+            types = {part.entity_type for part in makers.pieces(value.type_id, value.made)}
+            seen.update(f"{type_id} from {first}" for type_id, first in LATER_TYPES.items() if type_id in types)
+            seen["law-bound terms from 1990"] += bool(types & LAW_BOUND)
+            seen.update(f"{value.type_id} {start}" for start in LATER_FORMATS.get(value.type_id, {}) if value.made.format.startswith(start))
+            seen["other formats of these types"] += value.type_id in LATER_FORMATS and not any(value.made.format.startswith(start) for start in LATER_FORMATS[value.type_id])
+            seen["A-numbers before 2003"] += value.type_id == "us_immigration_number" and year < 2003
+            seen["amounts of Brazil before 1994"] += draft.country == "BR" and taxonomy.ENTITY[value.type_id].label_class in ("INCOME", "AMOUNT") and year < 1994
+            seen["amounts in reais"] += bool(REAL_SIGN.search(value.made.text)) and taxonomy.ENTITY[value.type_id].label_class in ("INCOME", "AMOUNT")
+    # the old sheets keep what was there: the later values stand on the later sheets, an A-number under an older cue, a format without a year
+    assert all(seen[key] >= 3 for key in ("phone_pt from 1999", "law-bound terms from 1990", "other formats of these types", "A-numbers before 2003",
+                                           "amounts in reais")), seen
+    assert seen["complete"] >= 0.85 * seen["drafts"] >= 400, seen
 
 
 def test_a_sheet_of_long_ago_holds_no_value_of_a_later_time(monkeypatch):
@@ -4171,6 +4383,7 @@ def test_a_sheet_of_long_ago_holds_no_value_of_a_later_time(monkeypatch):
             where = (draft.document.id, draft.country, year, value.type_id, value.made.text)
             label_class = taxonomy.ENTITY[value.type_id].label_class
             assert all(wide_sheets.first_year(part.entity_type) <= year for part in makers.pieces(value.type_id, value.made)), where
+            assert not later_things(value.type_id, value.made, year), where  # item S8 of batch 5
             if label_class in ("INCOME", "AMOUNT"):
                 names_the_euro = euro.search(value.made.text) is not None
                 assert not names_the_euro or year >= 2002, where
@@ -4199,7 +4412,8 @@ def test_a_sheet_of_long_ago_holds_no_value_of_a_later_time(monkeypatch):
     # country, and the accounts of IBAN_TYPES only as an IBAN.
     assert wide_sheets.first_old_year("payroll_payslip_pdf_text", "FR", "fr") == 2002 and wide_sheets.first_old_year("payroll_payslip_pdf_text", "GB", "en") == 0
     assert wide_sheets.first_old_year("banking_transfer_order", "DE", "de") == 2003 and wide_sheets.first_old_year("banking_transfer_order", "US", "en") == 0
-    assert wide_sheets.first_old_year("legal_judgment", "FR", "fr") == 0
+    assert wide_sheets.first_old_year("legal_judgment", "FR", "fr") == 1990  # the name of its public body (item S8 of batch 5: LAW_BOUND_TYPES)
+    assert wide_sheets.first_old_year("legal_will", "FR", "fr") == 0
 
     def values_of_today(type_id: str, country: str) -> list:
         """Values of the type on drafts of today of a letter or a form of the country that lists it."""
@@ -4224,7 +4438,7 @@ def test_the_heading_of_an_opinion_has_the_form_of_its_language():
     2026-11-27) say "Schlussanträge des Generalanwalts ...", "der Generalanwältin ...", "Conclusions de l'avocat général M. ..."
     and "Mme ..." (the title stays masculine), "Conclusiones del Abogado General Sr. ...", "de la Abogada General Sra. ...",
     "Conclusioni dell'avvocato generale ..." for a man and a woman, "Conclusões do advogado-geral ...", "da advogada-geral ...".
-    The value holds the title as it stands after the article, then the surname; the piece is the surname."""
+    The value holds the title as it stands after the article, then the surname; the last piece is the surname."""
     assert wide_sheets.HEADING_TITLES == {
         "en": ("ADVOCATE GENERAL", "ADVOCATE GENERAL"), "fr": ("AVOCAT GÉNÉRAL M.", "AVOCAT GÉNÉRAL MME"), "es": ("ABOGADO GENERAL SR.", "ABOGADA GENERAL SRA."),
         "de": ("GENERALANWALTS", "GENERALANWÄLTIN"), "it": ("AVVOCATO GENERALE", "AVVOCATO GENERALE"), "pt": ("ADVOGADO-GERAL", "ADVOGADA-GERAL")}
@@ -4236,11 +4450,204 @@ def test_the_heading_of_an_opinion_has_the_form_of_its_language():
             if draft.complete():
                 sheet = draft.sheet("s", frozenset())
                 heading = next(value for value in sheet.values if value.entity_type == "person_family_name" and value.text.startswith(wide_sheets.HEADING_TITLES[sheet.lang]))
-                person, piece = sheet.persons[heading.person], heading.pieces[0]
+                person, piece = sheet.persons[heading.person], heading.pieces[-1]
                 assert heading.text == f"{wide_sheets.HEADING_TITLES[sheet.lang][person.sex == 'F']} {person.family.upper()}" and heading.text[piece.start:] == person.family.upper()
                 ages.append(age_of(sheet, heading.person))
                 sexes[person.sex] += 1
     assert len(ages) >= 50 and min(sexes.values()) >= 10 and 45 <= min(ages) <= max(ages) <= 70, (len(ages), sexes, min(ages), max(ages))
+
+
+# The job noun of each heading title (wide_sheets.HEADING_TITLES): the title without the form of address at its end.
+HEADING_NOUNS = {"en": ("ADVOCATE GENERAL", "ADVOCATE GENERAL"), "fr": ("AVOCAT GÉNÉRAL", "AVOCAT GÉNÉRAL"), "es": ("ABOGADO GENERAL", "ABOGADA GENERAL"),
+                 "de": ("GENERALANWALTS", "GENERALANWÄLTIN"), "it": ("AVVOCATO GENERALE", "AVVOCATO GENERALE"), "pt": ("ADVOGADO-GERAL", "ADVOGADA-GERAL")}
+
+
+def heading_values(sheet: WideSheet) -> list:
+    return [value for value in sheet.values if value.entity_type == wide_sheets.HEADING_TYPE and value.text.startswith(wide_sheets.HEADING_TITLES[sheet.lang])]
+
+
+def test_the_title_of_a_heading_is_an_occupation_piece():
+    """Final step, item 6 (lead decision E3 of 2026-11-28; it replaces decision D40 J5 for headings): pilot 5b labelled the title
+    before a name in about one third of the places, and in 28 of 31 documents the sheet wrote the title itself. The heading value of
+    an opinion keeps its text ("ADVOCATE GENERAL BELL", "AVOCAT GÉNÉRAL MME VINCENT", "GENERALANWALTS KAISER") and now has two
+    pieces: OCCUPATION on the job noun, without the form of address (M., MME, SR., SRA.), and PERSON_NAME on the surname. The plan
+    counts the value for its surname alone (fix round 1: test_the_title_of_a_heading_is_no_value_of_the_plan)."""
+    assert wide_sheets.HEADING_TITLE_TYPE == "occupation_or_job_title" and wide_sheets.HEADING_ADDRESSES == ("M.", "MME", "SR.", "SRA.")
+    assert taxonomy.ENTITY[wide_sheets.HEADING_TITLE_TYPE].label_class == "OCCUPATION"
+    assert {lang: tuple(map(wide_sheets._title_noun, titles)) for lang, titles in wide_sheets.HEADING_TITLES.items()} == HEADING_NOUNS
+    seen = Counter()
+    for document_id, seeds in (("legal_case_law_opinion", 12), ("legal_citation_rows", 24)):
+        for country in EU_LANGUAGE_COUNTRIES:
+            for seed in range(seeds):
+                draft = draft_of(document_id, country, seed)
+                draft.fill()
+                if not draft.complete():
+                    continue
+                sheet = draft.sheet("s", frozenset())
+                wide_write.check_sheet(sheet)
+                headings = heading_values(sheet)
+                assert len(headings) <= 1, (document_id, country, seed)
+                for heading in headings:
+                    person = sheet.persons[heading.person]
+                    title, noun, surname = wide_sheets.HEADING_TITLES[sheet.lang][person.sex == "F"], HEADING_NOUNS[sheet.lang][person.sex == "F"], person.family.upper()
+                    assert heading.text == f"{title} {surname}", (document_id, country, seed)  # the text of before the step
+                    assert [(piece.start, piece.end, piece.label_class, piece.entity_type) for piece in heading.pieces] == [
+                        (0, len(noun), "OCCUPATION", "occupation_or_job_title"), (len(title) + 1, len(heading.text), "PERSON_NAME", "person_family_name")], heading
+                    assert heading.text[:len(noun)] == noun and heading.text[len(title) + 1:] == surname
+                    assert (heading.match, heading.format, heading.cue, heading.forms, heading.insert, heading.block) == ("every_occurrence", "upper case", "", [], False, None), heading
+                    assert wide_sheets._value_types(heading) == ("person_family_name",)
+                    assert draft.taken[noun.casefold()] == "OCCUPATION" and draft.taken[surname.casefold()] == "PERSON_NAME"
+                    seen[document_id] += 1
+                    seen[sheet.lang, person.sex] += 1
+    assert {key for key in seen if isinstance(key, tuple)} == {(lang, sex) for lang in HEADING_NOUNS for sex in "FM"}, seen
+    assert seen["legal_case_law_opinion"] >= 50 and seen["legal_citation_rows"] >= 30, seen
+
+
+def test_a_heading_title_that_the_sheet_holds_in_another_class_gives_no_heading():
+    """Final step, item 6: one string has one class on a sheet. A sheet that holds the job noun of the heading or the surname in
+    another class gets no heading value."""
+    built = 0
+    for country in EU_LANGUAGE_COUNTRIES:
+        for seed in range(6):
+            for taken in ("noun", "surname", ""):
+                draft = draft_of("legal_case_law_opinion", country, seed)
+                draft.fill()
+                if not draft.complete():
+                    continue
+                heading = next(value for value in draft.values if value.type_id == wide_sheets.HEADING_TYPE and value.made.format == wide_sheets.HEADING_FORMAT and value.made.parts)
+                title, surname = heading.made.parts
+                again = draft_of("legal_case_law_opinion", country, seed)
+                if taken:
+                    part = title if taken == "noun" else surname
+                    again.taken[heading.made.text[part.start:part.end].casefold()] = "ORGANIZATION"
+                again.fill()
+                assert any(value.made.text == heading.made.text for value in again.values) == (not taken), (country, seed, taken)
+                built += 1
+    assert built >= 90, built
+
+
+def is_heading_title(value, piece) -> bool:
+    """True for the title piece of a heading value (wide_sheets._is_heading_title says the same of a sheet value)."""
+    return value.entity_type == wide_sheets.HEADING_TYPE and piece.entity_type == wide_sheets.HEADING_TITLE_TYPE
+
+
+def test_the_title_of_a_heading_is_no_value_of_the_plan():
+    """Fix round 1 of the final step, item 6 (review of package pools): the plan counted the title piece of every heading as a
+    value of occupation_or_job_title. That type may hold 45% of the values of its class (TOP_TYPE_SHARE), so the 9 fixed titles took
+    the room of the job titles of the pool: 315 pieces before the title piece, 191 with it (4 plans of 1,800 sheets). The heading
+    counts for its surname alone, as before the step: the title has its label, and the plan does not steer it."""
+    seen = 0
+    for country in EU_LANGUAGE_COUNTRIES:
+        for seed in range(6):
+            draft = draft_of("legal_case_law_opinion", country, seed)
+            draft.fill()
+            if not draft.complete():
+                continue
+            sheet = draft.sheet("s", frozenset())
+            (heading,) = heading_values(sheet)
+            assert any(is_heading_title(heading, piece) for piece in heading.pieces) and wide_sheets._value_types(heading) == ("person_family_name",)
+            others = Counter(type_id for value in sheet.values if value is not heading for type_id in wide_sheets._value_types(value))
+            quota = wide_sheets.Quota.of(sheet.lang, 100, {})
+            quota.count_sheet(sheet)
+            assert quota.planned["occupation_or_job_title"] == others["occupation_or_job_title"], (country, seed)
+            assert quota.by_class["OCCUPATION"] == sum(count for type_id, count in others.items() if taxonomy.ENTITY[type_id].label_class == "OCCUPATION"), (country, seed)
+            assert quota.planned["person_family_name"] == others["person_family_name"] + 1, (country, seed)
+            seen += 1
+    assert seen >= 30, seen
+
+
+def test_the_title_of_a_heading_brings_no_sensitive_term_variation():
+    """Fix round 1 of the final step, item 6 (reviews of packages pools and scope): with its OCCUPATION piece a heading sheet could
+    get the writer variations of a sensitive term (15 of 164 heading sheets). The title has its label only in the heading, so such
+    a sheet gave the writer no sensitive value for them: a court opinion was asked for "a job title in an advert". The title piece
+    does not count for the variations. Not shown here: a heading sheet with a sensitive value of its own that gets one (2 of 537
+    heading sheets of these drafts hold such a value)."""
+    sensitive = ("sensitive_term_without_person", "sensitive_term_denied_or_of_relative")
+    classes = set(taxonomy.VARIATION[sensitive[0]].applies_to)
+    assert "OCCUPATION" in classes and set(taxonomy.VARIATION[sensitive[1]].applies_to) == classes
+    seen = Counter()
+    for document_id, seeds in (("legal_case_law_opinion", 40), ("legal_citation_rows", 80)):
+        for country in EU_LANGUAGE_COUNTRIES:
+            for seed in range(1000, 1000 + seeds):
+                draft = draft_of(document_id, country, seed)
+                draft.fill()
+                if not draft.complete():
+                    continue
+                sheet = draft.sheet("s", frozenset())
+                if not heading_values(sheet):
+                    continue
+                own = classes & {piece.label_class for value in sheet.values for piece in value.pieces if not is_heading_title(value, piece)}
+                given = bool(set(sensitive) & set(sheet.writer_variations))
+                assert own or not given, (document_id, country, seed, sheet.writer_variations)
+                seen[bool(own)] += 1
+    assert seen[False] >= 500, seen
+
+
+def test_the_title_of_a_heading_moves_no_draw_of_the_plan(monkeypatch):
+    """Fix round 1 of the final step, item 6: the title piece is a label and nothing more. A plan whose headings have the surname
+    piece alone (the heading of before the step) holds the same sheets, piece for piece, but for the title pieces. So the plan
+    holds as many job titles of the pool as before the step."""
+    def titles_out(sheet: WideSheet) -> WideSheet:
+        return replace(sheet, values=[replace(value, pieces=[piece for piece in value.pieces if not is_heading_title(value, piece)]) for value in sheet.values])
+
+    def job_titles(sheets: list[WideSheet]) -> int:
+        return sum(1 for sheet in sheets for value in sheet.values for piece in value.pieces if piece.entity_type == "occupation_or_job_title" and not is_heading_title(value, piece))
+
+    with_title = wide_sheets.build_sheets("heading", 150, SEED)
+    titles = sum(1 for sheet in with_title for value in sheet.values for piece in value.pieces if is_heading_title(value, piece))
+    assert titles >= 6 and titles == sum(len(heading_values(sheet)) for sheet in with_title), titles
+    heading_name = wide_sheets._Draft._heading_name
+
+    def surname_alone(draft: wide_sheets._Draft) -> None:
+        held = len(draft.values)
+        heading_name(draft)
+        for value in draft.values[held:]:
+            made = replace(value.made, parts=())
+            draft.values[-1] = value._replace(made=made)
+            draft.made[value.row][value.type_id] = made
+
+    monkeypatch.setattr(wide_sheets._Draft, "_heading_name", surname_alone)
+    surname_only = wide_sheets.build_sheets("heading", 150, SEED)
+    assert not any(is_heading_title(value, piece) for sheet in surname_only for value in sheet.values for piece in value.pieces)
+    assert sum(len(heading_values(sheet)) for sheet in surname_only) >= 6
+    assert job_titles(with_title) == job_titles(surname_only), (job_titles(with_title), job_titles(surname_only))
+    assert [titles_out(sheet) for sheet in with_title] == surname_only
+
+
+def variation_pieces(sheet: WideSheet) -> list:
+    """The pieces of a sheet that a variation reads (wide_sheets._Draft._variations): every piece but the title of a heading."""
+    return [piece for value in sheet.values for piece in value.pieces if not is_heading_title(value, piece)]
+
+
+def test_the_title_of_a_heading_is_no_piece_of_a_shape_variation(monkeypatch):
+    """Fix round 2 of the final step, item 6 (review of the label path): the code leaves the title piece of a heading out of the
+    pieces that a variation reads, and the test of the plan read every piece (test_variations_fit_the_sheet asks that a sheet
+    with a shape variation holds only values that their shape shows). The title has the evidence "cue". No
+    heading sheet of today gets a shape variation, so the plan did not show it (0 of 956 heading sheets of 1,560 drafts): an
+    opinion always holds its own case number, which a cue shows (taxonomy.MUST_HOLD), and the rows of an opinion are a short text,
+    whose only shape variation is "far_from_cue", from FAR_FROM_CUE_WORDS words on. Here that bound is taken away: a heading sheet
+    whose other values are all shown by their shape gets the variation, as a sheet with the surname alone did before the step,
+    and the check of the plan test accepts it."""
+    assert taxonomy.ENTITY[wide_sheets.HEADING_TITLE_TYPE].evidence == "cue" and taxonomy.VARIATION["far_from_cue"].evidence == "shape"
+    assert "court_case_number" in taxonomy.MUST_HOLD["legal_case_law_opinion"] and taxonomy.ENTITY["court_case_number"].evidence == "cue"
+    assert taxonomy.DOCUMENT["legal_citation_rows"].layout == "short_text" and max(wide_sheets.WORDS["short"][0]) < wide_sheets.FAR_FROM_CUE_WORDS
+    monkeypatch.setattr(wide_sheets, "FAR_FROM_CUE_WORDS", 0)
+    seen = Counter()
+    for country in EU_LANGUAGE_COUNTRIES:
+        for seed in range(3000, 3030):
+            draft = draft_of("legal_citation_rows", country, seed)
+            draft.fill()
+            if not draft.complete():
+                continue
+            sheet = draft.sheet("s", frozenset())
+            if not heading_values(sheet):
+                continue
+            pieces = variation_pieces(sheet)
+            shapes_only = all(taxonomy.ENTITY[piece.entity_type].evidence == "shape" for piece in pieces)
+            given = "far_from_cue" in sheet.writer_variations
+            assert shapes_only or not given, (country, seed)
+            seen[shapes_only, given] += 1
+    assert seen[True, True] >= 15 and seen[False, False] >= 5, seen
 
 
 def test_a_file_of_a_fixed_syntax_gets_no_sign_that_no_program_writes():
@@ -4395,4 +4802,4 @@ def test_the_note_of_an_old_sheet_names_its_own_year_and_four_more_schemes_have_
     assert wide_sheets.old_note(1989) != wide_sheets.old_note(1990).replace("1990", "1989") and "(" not in wide_sheets.old_note(1990)
     years = {"in_aadhaar": 2010, "fr_rpps_adeli": 2010, "mx_ine_voter_card": 2014, "pharmacogenetic_or_hla_type": 2005}
     assert all(wide_sheets.FIRST_YEARS[type_id] == year == wide_sheets.first_year(type_id) for type_id, year in years.items())
-    assert len(wide_sheets.FIRST_YEARS) == 31
+    assert len(wide_sheets.FIRST_YEARS) == 35  # item S8 of batch 5: four more types (test_an_old_sheet_holds_no_type_format_cue_or_currency_of_a_later_year)

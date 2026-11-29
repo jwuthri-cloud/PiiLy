@@ -3,6 +3,7 @@
 of the sheet builder of this wave. They need the other packages of the wave, so they may be red until gate G3."""
 
 import random
+import re
 from collections import Counter
 from itertools import accumulate
 
@@ -10,6 +11,7 @@ import pytest
 
 from piily import policy
 from piily.synth import closed_patterns, taxonomy, wide_annotate, wide_kind_model, wide_post, wide_sheets, wide_write
+from piily.synth.makers import registry_finance
 from piily.synth.wide_types import LABEL_SPACE, SHEET_SOURCE, Piece, SheetPerson, SheetValue, WideSheet, placeholder
 from piily.synth.write import Rejected
 from piily.types import Doc, Span
@@ -199,3 +201,124 @@ def test_every_plain_cell_of_a_plan_has_its_place_without_a_label_also_after_the
                 shown = [at[source] for source in range(start, end) if source in at]
                 assert shown and all(any(first <= offset < last and kind == name for first, last, name in new.meta["no_label"]) for offset in shown), (made.id, ids, column)
     assert cells["rejected"] <= 10 and cells["cells"] >= 200 and cells["blocks_with_cells"] >= 15 and cells["post_changed"] >= 300, cells
+
+
+# ---------- batch 5 after pilot 5: the printed cards (item S9); final step after pilot 5b: the form of payment of a PNR (item 5) and the
+# heading of a case-law text (item 6), on sheets of the sheet builder ----------
+
+PNR = "travel_pnr_dump"
+CARD_FLOORS = {PNR: 0.04, "payments_card_receipt": 0.02, "pharmacy_dispensing_label": 0.02, "logistics_shipping_label": 0.02}
+
+
+HEADING_FLOORS = {document_type: 0.05 for document_type in wide_sheets.HEADING_NAMES}
+
+
+def plan_with_floors(name: str, floors: dict[str, float]) -> list[WideSheet]:
+    """A plan of 300 sheets with test floors for some document types (the floors of a plan sum to 10% at most)."""
+    patch = pytest.MonkeyPatch()
+    patch.setattr(taxonomy, "DOCUMENT_FLOORS", floors)
+    try:
+        return wide_sheets.build_sheets(name, 50, 31)
+    finally:
+        patch.undo()
+
+
+@pytest.fixture(scope="module")
+def card_plan() -> list[WideSheet]:
+    """A plan with a test floor for the PNR and for the three printed cards of the layout short_text: 2 PNR sheets and 1 sheet of each
+    card per language, or more."""
+    return plan_with_floors("wide_joint_writer_cards", CARD_FLOORS)
+
+
+@pytest.fixture(scope="module")
+def heading_plan() -> list[WideSheet]:
+    """A plan with a test floor for the two document types with a heading name (wide_sheets.HEADING_NAMES): 2 sheets of each per
+    language, or more."""
+    return plan_with_floors("wide_joint_writer_headings", HEADING_FLOORS)
+
+
+FOP_VALUE = re.compile(r"CC(VI|CA|AX)(\d{15,16})/(\d{4})")
+CARD_CLASSES = ("PAYMENT_CARD", "CARD_EXPIRY", "CARD_SECURITY_CODE")
+AFTER_FOP = "text after the last span of a FOP line"
+
+
+def test_the_form_of_payment_of_a_pnr_sheet_has_both_labels_and_ends_its_line(card_plan):
+    """Item 5 of the final step, with the makers (a PNR takes only the format registry_finance.FOP_CARD_FORMAT of a card number, under
+    the cue FOP: "CC<scheme><number>/<MMYY>" with the number and the expiry as its pieces) and the sheet builder (the value is placed,
+    and the sheet holds no other card value). The made-up text of each PNR sheet with a card, with the value on a line of the form of
+    payment: the line has exactly the PAYMENT_CARD span and the CARD_EXPIRY span, and it passes the check of the line. The number in
+    another shape is no copy ("value missing"), and a tail behind the value rejects the text (check_fop_lines). The writer prompt says
+    that the value is copied whole and that nothing follows it on its line. This test replaces the test of item S3 of batch 5 (the
+    number alone, found right after the card code)."""
+    assert registry_finance.SYNTAX_TAGS["PNR"]["payment_card_number"] == {registry_finance.FOP_CARD_FORMAT: (wide_write.FOP_CUE,)}
+    cards = [(made, held) for made in card_plan if made.document_type == PNR for held in made.values if held.entity_type == "payment_card_number"]
+    assert len(cards) >= 6
+    for made, held in cards:
+        shape = FOP_VALUE.fullmatch(held.text)
+        assert shape and (held.format, held.cue, held.match, held.insert, held.block) == (registry_finance.FOP_CARD_FORMAT, "FOP", "placed_occurrence", False, None), made.id
+        number, expiry = shape.group(2), shape.group(3)
+        wanted = [(number, "PAYMENT_CARD", "payment_card_number"), (expiry, "CARD_EXPIRY", "card_expiry_date")]
+        assert [(held.text[piece.start:piece.end], piece.label_class, piece.entity_type) for piece in held.pieces] == wanted, made.id
+        assert not [other.key for other in made.values if other is not held and any(piece.label_class in CARD_CLASSES for piece in other.pieces)], made.id
+        prompt = wide_write.writer_prompt(made)  # the writer is told to copy the value whole and to end the line there (the note of the taxonomy)
+        assert f'A phrase: copy it whole, and write "{number}"; "{expiry}" nowhere else.' in prompt and "nothing follows it on its line" in prompt, made.id
+        base = made_up(made)
+        assert base.count(f"\n{held.text}\n") == 1, made.id
+        for line, reason in ((f"FOP {held.text}", None), (f"5 FOP {held.text}  ", None), (f"FOP CC VI {number}", "value missing: payment_card_number"),
+                             (f"FOP CC{shape.group(1)}{number}", "value missing: payment_card_number"), (f"FOP {held.text}/N123", AFTER_FOP),
+                             (f"FOP {held.text}/EXP", AFTER_FOP), (f"FOP {held.text} EXP 1128", AFTER_FOP)):
+            final, inserted, _, _ = wide_write.insert(base.replace(f"\n{held.text}\n", f"\n{line}\n"), made)
+            if reason and reason != AFTER_FOP:
+                with pytest.raises(Rejected, match=reason):
+                    wide_write.label(final, made, inserted)
+                continue
+            types = wide_write.label(final, made, inserted)
+            assert [(final[span.start:span.end], span.label, kind) for span, kind in types.items() if span.label in CARD_CLASSES] == wanted, (made.id, line)
+            if reason:
+                with pytest.raises(Rejected, match=AFTER_FOP):
+                    wide_write.check_fop_lines(final, made, types)
+            else:
+                wide_write.check_fop_lines(final, made, types)
+
+
+HEADING_NOUNS = {"en": {"ADVOCATE GENERAL"}, "fr": {"AVOCAT GÉNÉRAL"}, "es": {"ABOGADO GENERAL", "ABOGADA GENERAL"}, "de": {"GENERALANWALTS", "GENERALANWÄLTIN"},
+                 "it": {"AVVOCATO GENERALE"}, "pt": {"ADVOGADO-GERAL", "ADVOGADA-GERAL"}}
+
+
+def test_the_heading_of_a_case_law_sheet_has_its_title_and_its_surname_labelled(heading_plan):
+    """Item 6 of the final step, with the sheet builder (wide_sheets._heading_name: the heading name has the job noun of its title as
+    an OCCUPATION piece before the surname). In the made-up text of each sheet of a plan with a heading name: the line of the heading
+    has the OCCUPATION span on the noun and the PERSON_NAME span on the surname, and the noun alone on a line of its own has no span
+    from the sheet."""
+    headings = [(made, held) for made in heading_plan if made.document_type in wide_sheets.HEADING_NAMES for held in made.values
+                if held.entity_type == wide_sheets.HEADING_TYPE and held.format == wide_sheets.HEADING_FORMAT and held.text.startswith(wide_sheets.HEADING_TITLES[made.lang])]
+    assert len(headings) >= 12 and {made.lang for made, _ in headings} == set(HEADING_NOUNS)
+    for made, held in headings:
+        title, name = held.pieces
+        noun, surname = held.text[title.start:title.end], held.text[name.start:name.end]
+        assert (title.start, title.label_class, title.entity_type, name.end) == (0, "OCCUPATION", wide_sheets.HEADING_TITLE_TYPE, len(held.text)), made.id
+        assert noun in HEADING_NOUNS[made.lang] and surname == made.persons[held.person].family.upper() and wide_write.has_carrier(held), made.id
+        base = made_up(made)
+        assert base.count(f"\n{held.text}\n") == 1, made.id
+        final, inserted, _, _ = wide_write.insert(base + noun + "\n", made)
+        types = wide_write.label(final, made, inserted)
+        start = final.index(f"\n{held.text}\n") + 1
+        in_heading = [(final[span.start:span.end], span.label, kind) for span, kind in types.items() if start <= span.start < start + len(held.text)]
+        # the type of the name span is the one of the first sheet value that holds the surname (an allowed form of the full name)
+        assert [found[:2] for found in in_heading] == [(noun, "OCCUPATION"), (surname, "PERSON_NAME")] and in_heading[0][2] == wide_sheets.HEADING_TITLE_TYPE, made.id
+        assert not [span for span in types if span.start >= len(final) - len(noun) - 1], made.id
+
+
+def test_a_printed_card_of_a_plan_gets_the_note_of_a_printed_label_and_is_no_message_of_a_person(card_plan):
+    """Item S9 of batch 5, with the sheet builder (wide_sheets.PRINTED_CARDS): each sheet of a pharmacy label, a card receipt or a
+    shipping label has the layout line of a printed label, no variation of speech recognition and a formal or neutral register."""
+    held = Counter()
+    for made in card_plan:
+        if made.document_type not in wide_sheets.PRINTED_CARDS:
+            continue
+        held[made.document_type] += 1
+        prompt = wide_write.writer_prompt(made)
+        assert f"Layout: {wide_write.PRINTED_CARD_NOTE}.\n" in prompt and "one short message: an SMS" not in prompt, made.id
+        assert wide_write.LOWER_CASE_VARIATION not in made.writer_variations, made.id
+        assert made.topic.endswith(("Register: formal.", "Register: neutral.")), (made.id, made.topic)
+    assert set(held) == wide_sheets.PRINTED_CARDS and min(held.values()) >= 6, held

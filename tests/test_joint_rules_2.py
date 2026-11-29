@@ -57,6 +57,6 @@ def test_the_find_prompt_is_frozen_for_the_pilot():
     """The pin of the find prompt of the annotator (wide_annotate.SYSTEM): its hash and its length. taxonomy.py builds a part of the
     text (the class texts, HEALTH_COMMON, three paragraphs of the module text, and the names, notes, formats and examples of the entity
     types of the annotated classes), so an edit there moves the hash without an edit of wide_annotate.py."""
-    # frozen for the pilot at gate G4 (lead decision of 2026-11-27); a change of the hash needs the live find gate again
-    # (results/logs/v2_build/find_gate3/), and only then this line takes the new hash and length
-    assert (hashlib.sha256(w.SYSTEM.encode()).hexdigest()[:12], len(w.SYSTEM)) == ("fa5c7ad17e17", 105869)
+    # the find prompt of the final step before the run (lead decision of 2026-11-28, items 1 to 8); no gate has measured this hash
+    # yet: the paired gate on the 300 pilot-5 documents measures it after the freeze. A later change of the hash needs that gate again
+    assert (hashlib.sha256(w.SYSTEM.encode()).hexdigest()[:12], len(w.SYSTEM)) == ("a8baac68e932", 115749)

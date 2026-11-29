@@ -1075,8 +1075,9 @@ FICTION = {"US": r"555[ .)-]*01\d{2}", "CA": r"555[ .)-]*01\d{2}", "QC": r"555[ 
 
 # Entity types whose value may stand in lower case: the check functions take the capital form.
 CASE_FREE = {"es_dni", "es_nie", "it_codice_fiscale", "gb_nino"} | {entity_id for entity_id in IDS if entity_id.startswith(("bank_account_", "iban_"))}
-# Verified formats that no maker builds.
-NEVER_MADE: dict[str, set[str]] = {}
+# Verified formats that no maker builds for a value outside a sheet (the draws of this file). The form of payment of a reservation is
+# made on the sheet of a reservation dump alone (item 5 of the final step; tests/test_makers_registry_finance.py checks its values).
+NEVER_MADE: dict[str, set[str]] = {"payment_card_number": {"form of payment of a reservation"}}
 # The least number of different values in 1,000 draws for one country. Types with a small closed set of values are pinned.
 DIFFERENT_VALUES = 50
 SMALL_SETS = {"religion_admin_code": 3, "grade_or_mark": 16, "age_of_infant": 20, "blood_type": 16}  # the Austrian residence register has three confessions

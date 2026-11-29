@@ -20,7 +20,8 @@ Text, carrier and cue:
   of a phrase is its words before or after the value: the writer copies the phrase, so the cue stands in the
   sentence of the value. An entry and a phrase carry the sex they fit (F, M or any).
 - An entry without field labels (a payslip term: its real field holds an amount) is not used on a field or cell
-  layout. An entry without phrases (a code of a form) is not used in running text.
+  layout. An entry without phrases (a code of a form) is not used in running text. A term that every phrase of
+  its entry denies ("has no [convictions]") has no field labels: alone under a label it would state the opposite.
 - An entity type with evidence "cue" has a cue on every layout. A type with evidence "shape" that is its own text
   in running text has none.
 
@@ -397,8 +398,9 @@ REGION_LABELS = {
 # ("Comunidad autónoma: Melilla" stood in the draws of the review of wave 3).
 REGION_LABELS_OF_NAME = {"ES": {"Ceuta": _AUTONOMOUS_CITY, "Melilla": _AUTONOMOUS_CITY}}
 # The field label of the letter code of a first-level region, in the countries whose forms write such codes (the list of CODE_TYPE, stratum
-# "codes"). Not Italy: an Italian code names a province, which is below the first level (decision S05), so "Provincia" and "Prov." are labels
-# of the name of a province only (DISTRICT_LABELS, class LOCATION) and no code is made under them.
+# "codes"). Not Italy: "Provincia" and "Prov." are labels of the name of a province only (DISTRICT_LABELS, class LOCATION), and the makers
+# of this module make no province code under them. The code of a province in the region slot of an address has the class of the slot,
+# REGION_OR_COUNTRY (item S12 of batch 5; makers/contact.py makes it).
 REGION_CODE_LABELS = {
     "US": ("State", "ST"), "AU": ("State", "State/Territory"), "CA": _PROVINCE, "CH_FR": ("Canton", "Ct."), "MX": ("Estado", "Entidad federativa"),
     "AT": ("Land",), "CH_DE": ("Kanton", "Kt."), "BR": ("Estado", "UF"),
@@ -579,6 +581,80 @@ ONCE_TYPES = frozenset({
     "ethnicity_census_category", "religion_or_belief", "sexual_orientation_term", "marital_status", "legal_capacity_status", "employment_status",
     "school_class_or_year", "cause_of_death", "protected_witness_or_informant_status",
 })
+# The ends of the labelled piece of a list entry of an annotated class (item S11 of batch 5). The piece is the term with its own adjectives and
+# complements, as the find prompt of the annotator pass asks, so that the sheet spans and the annotator spans of one class have the same ends.
+# A verb, an answer word and the negation word of a denied fact stand outside the piece: "inyecta [heroína]", "Yes, [Torres Strait Islander]",
+# "sem [vacinas]", "no [convictions]". Language -> the negation words (lower case), and language -> the words that no piece starts with: the
+# verbs, the answer words and the negation words (a word ends at a space, a comma or an apostrophe, so "non-smoker" and "no-fly list" are one
+# word and stay).
+NEGATION_WORDS = {
+    "en": frozenset({"no", "not", "never", "without"}),
+    "fr": frozenset({"non", "sans", "aucun", "aucune", "pas", "ne", "n", "jamais"}),
+    "es": frozenset({"no", "sin", "ningún", "ninguna", "ninguno", "nunca"}),
+    "de": frozenset({"nicht", "kein", "keine", "keinen", "keiner", "keinem", "ohne", "nie"}),
+    "it": frozenset({"no", "non", "senza", "nessun", "nessuna", "nessuno", "mai"}),
+    "pt": frozenset({"não", "sem", "nenhum", "nenhuma", "nunca"}),
+}
+OUTSIDE_FIRST_WORDS = {language: frozenset(words) | NEGATION_WORDS[language] for language, words in {
+    "en": {"chew", "chews", "cut", "drinks", "gave", "has", "have", "inject", "injected", "injects", "lacks", "lost", "misuses", "mixes", "needs",
+           "quit", "requires", "smoke", "smoked", "smokes", "snorted", "snorts", "stopped", "takes", "uses", "vapes", "yes"},
+    "fr": {"boit", "consomme", "fume", "marche", "nécessite", "prend", "souffre", "utilise", "vit", "oui"},
+    "es": {"aprobó", "bebe", "consuma", "consume", "dejó", "esnifa", "fuma", "fumaba", "inhala", "inyecta", "necesita", "padece", "perdí", "prestó",
+           "requiere", "sabe", "sufre", "tiene", "toma", "usa", "utiliza", "sí"},
+    "de": {"benötigt", "braucht", "hat", "konsumiert", "leidet", "nimmt", "nutzt", "raucht", "trinkt", "ja", "nein"},
+    "it": {"allatta", "assume", "cammina", "consuma", "deambula", "fuma", "ha", "inietta", "necessita", "si", "sniffa", "soffre", "usa", "utilizza",
+           "vive", "sì"},
+    "pt": {"aguarda", "bebe", "cheira", "consome", "cumpriu", "deixou", "fuma", "inala", "injeta", "necessita", "perdeu", "sabe", "sofre", "tem",
+           "toma", "tomou", "usa", "use", "utiliza", "vive", "sim"},
+}.items()}
+# A status that is one term keeps its first word (the non-smoker and the person without work in two words, a directive by its name, a category
+# of a census form, a driving licence with no points left: "sin puntos" states a traffic fact and denies none): language -> the terms, in lower
+# case. A piece that is such a term, or that goes on after it, is whole.
+WHOLE_STATUS_TERMS = {
+    "en": ("no religion", "no children", "no dependants", "no formal qualifications", "no recourse to public funds", "never married", "never smoked",
+           "not vaccinated", "not hispanic or latino", "not a visible minority", "not for resuscitation", "without status", "smoke inhalation",
+           "quit smoking programme", "has capacity", "have capacity", "lacks capacity", "lacks decision-making capacity"),
+    "fr": ("ne pas réanimer", "non réanimation", "aucun diplôme", "sans diplôme", "non ambulatoire", "non verbal", "non verbale", "sans emploi",
+           "sans profession", "sans charge de famille", "sans enfant", "non binaire", "sans religion", "jamais fumé", "non fumeur", "non fumeuse",
+           "non vacciné", "non vaccinée"),
+    "es": ("no apta", "no apto", "no bebedor", "no bebedora", "no intubar", "no reanimación", "no reanimar", "no resucitar", "sin estudios", "no verbal",
+           "sin autonomía para desplazarse", "sin empleo", "sin trabajo", "sin cargas familiares", "sin hijos", "no binaria", "no binario",
+           "sin papeles", "no creyente", "sin religión", "no fumador", "no fumadora", "nunca ha fumado", "no vacunada", "no vacunado", "sin vacunar",
+           "sabe leer y escribir", "sin puntos"),
+    "de": ("nicht arbeitsfähig", "nicht dienstfähig", "nicht diensttauglich", "nicht fahrtauglich", "nicht geeignet", "nicht sporttauglich",
+           "nicht tauglich", "nicht verwendungsfähig", "nicht reanimieren", "kein schulabschluss", "ohne berufsausbildung", "ohne schulabschluss",
+           "nicht gehfähig", "nicht sprechend", "nicht stehfähig", "nicht erwerbstätig", "ohne kinder", "keine pronomen", "nicht eindeutiger gentest",
+           "ohne papiere", "ohne bekenntnis", "ohne konfession", "nicht nachweisbare viruslast", "nicht nachweisbarer viruslast", "nie geraucht",
+           "nicht geimpft", "nicht gegen grippe geimpft", "nicht gegen tollwut geimpft"),
+    "it": ("non idonea", "non idoneo", "non rianimare", "nessun titolo di studio", "senza titolo di studio", "non autosufficiente", "non deambulante",
+           "non udente", "non vedente", "non verbale", "senza carichi di famiglia", "senza figli", "non binaria", "non binario", "senza documenti",
+           "senza permesso di soggiorno", "non credente", "senza religione", "non abile al lavoro", "mai fumato", "non fumatore", "non fumatrice",
+           "non vaccinata", "non vaccinato"),
+    "pt": ("não apta", "não apto", "não reanimar", "sem escolaridade", "sem qualificações", "não verbal", "sem emprego", "sem trabalho", "sem dependentes",
+           "sem filhos", "não binária", "não binário", "sem religião", "não penalização", "nunca fumou", "não fumador", "não fumadora", "não fumante",
+           "não vacinada", "não vacinado", "sabe ler e escrever", "sem pontos na carta"),
+}
+# A verb or a phrase of denial in the words before the span of a phrase ("denies [illicit drug use]", "kein Anhalt für [Harnwegsinfekt]", "nega
+# [consumo de álcool]", "absence d'[idéation suicidaire]"): language -> the phrases as the carriers of the lists write them, in lower case and
+# without punctuation ("absence d" is "absence d'"). Final step before the run of 30,000 sheets, item 7.
+DENIAL_PHRASES = {
+    "en": ("denies", "no evidence of", "no history of", "no sign of", "no signs of", "ruled out", "negative for", "clear of"),
+    "fr": ("nie", "absence de", "absence d", "pas de signe de"),
+    "es": ("niega", "descarta", "descartada", "descartado", "sin signos de"),
+    "de": ("verneint", "bestreitet", "ausschluss", "frei von", "kein hinweis auf", "keine hinweise auf", "keine anzeichen", "kein anhalt für"),
+    "it": ("nega", "negato", "negata", "esclude", "esclusa", "escluso", "assenza di"),
+    "pt": ("nega", "descartada", "descartado"),
+}
+# What cuts a phrase of denial from the span: the term is then stated, not denied. After a word of cause a new clause starts and the span is
+# the reason of the denied thing ("credito negato perché [segnalato in Experian]"). The word of means alone between the phrase and the span
+# makes the span the proof of the denial ("se descarta con [HLA-B27 negativo]"); with more words between them the phrase still denies the
+# span ("escluso un uso problematico con [dipendenza da cannabis]").
+CAUSE_WORDS = {"en": ("because",), "fr": ("car", "parce"), "es": ("porque",), "de": ("weil",), "it": ("perché", "poiché"), "pt": ("porque",)}
+MEANS_WORD = {"en": "with", "fr": "avec", "es": "con", "de": "mit", "it": "con", "pt": "com"}
+_FIRST_WORD = re.compile(r"([^\W\d_]+)[ ,'’]")
+_WORD = re.compile(r"[^\W\d_]+")
+_CLAUSE_END = {lang: re.compile(rf"[,;:.]|(?<![^\W\d_])(?:{'|'.join(words)})(?![^\W\d_])") for lang, words in CAUSE_WORDS.items()}
+_DENIAL = {lang: re.compile(rf" (?:{'|'.join(phrases)}) (?!{MEANS_WORD[lang]} $)") for lang, phrases in DENIAL_PHRASES.items()}
 # The youngest age in years at which a person can have a value of an entity type. A younger person raises Unfit.
 ADULT_LIFE = 16  # work, marriage, an own household, debts
 TEENAGER = 14  # not a fact about a child: a contraception method for a boy of 8 makes a document that no one would write
@@ -906,7 +982,7 @@ class Entry:
     sex: str  # F, M or any: the persons the value fits
     stratum: str
     format: str  # the format description of the stratum, or ""
-    labels: str  # the key of its field labels; "" for an entry that stands in phrases only
+    labels: str  # the key of its field labels; "" for an entry that stands in phrases only (its stratum, or a term that every phrase denies)
     local: bool  # from the list of the country, not of the language
     phrases: tuple[Phrase, ...]
 
@@ -932,6 +1008,36 @@ def cue_of(text: str, start: int, end: int) -> str:
     return text[:start].lstrip(EDGE_PUNCTUATION + ".").rstrip(EDGE_PUNCTUATION) or text[end:].strip(EDGE_PUNCTUATION + ".")
 
 
+def outside_word(piece: str, lang: str) -> str:
+    """The first word of a labelled piece when that word stands outside the span of an annotated class (OUTSIDE_FIRST_WORDS) and the piece is no
+    status that is one term (WHOLE_STATUS_TERMS). Else ""."""
+    folded = piece.casefold()
+    first = _FIRST_WORD.match(folded)
+    if first is None or first.group(1) not in OUTSIDE_FIRST_WORDS[lang]:
+        return ""
+    return "" if any(folded == term or folded.startswith(term + " ") for term in WHOLE_STATUS_TERMS[lang]) else first.group(1)
+
+
+def denies(before: str, lang: str) -> bool:
+    """True if the words before the span of a phrase deny its term: one of the last two is a negation word ("has no [convictions]", "pas
+    d'[antécédents judiciaires]", "is not an [organ donor]"), or the clause that leads to the span holds a phrase of denial (DENIAL_PHRASES:
+    "denies [illicit drug use]", "nie toute consommation de [drogues illicites]"). The clause starts after the last punctuation mark or word
+    of cause (CAUSE_WORDS), and a phrase with only the word of means (MEANS_WORD) between it and the span denies nothing."""
+    folded = before.casefold()
+    if any(word in NEGATION_WORDS[lang] for word in _WORD.findall(folded)[-2:]):
+        return True
+    clause = " ".join(_WORD.findall(_CLAUSE_END[lang].split(folded)[-1]))
+    return bool(_DENIAL[lang].search(f" {clause} "))
+
+
+def _label_key(raw: dict, phrases: tuple[Phrase, ...], lang: str) -> str:
+    """The key of the field labels of a saved entry. "" for a term that every phrase of the entry denies ("has no [convictions]", "kein
+    [Impfschutz]", "denies [illicit drug use]"): under a field label the term alone would state the opposite fact, so the entry stands in
+    phrases only."""
+    denied = bool(phrases) and all(denies(phrase.text[:phrase.start], lang) for phrase in phrases)
+    return "" if denied else raw.get("labels", "")
+
+
 def _phrase(text: str, sex: str) -> Phrase:
     start, end = text.index("["), text.index("]") - 1
     plain = text.replace("[", "").replace("]", "")
@@ -948,7 +1054,7 @@ def _is_local(text: str, country: str) -> bool:
     return country not in FOREIGN_SPELLING or FOREIGN_SPELLING[country].search(text) is None
 
 
-def _language_entry(raw: dict, country: str) -> Entry | None:
+def _language_entry(raw: dict, lang: str, country: str) -> Entry | None:
     """An entry of a language list for a country: without the phrases that another country spells differently or that have no cue, None when nothing
     is left."""
     value = _spelled(raw["value"], country)
@@ -956,19 +1062,19 @@ def _language_entry(raw: dict, country: str) -> Entry | None:
     usable = tuple(phrase for phrase in phrases if phrase.cue and _is_local(phrase.text, country))
     if not _is_local(value, country) or (phrases and not usable):
         return None
-    return Entry(value, raw.get("sex", ANY), raw["stratum"], raw["format"], raw.get("labels", ""), False, usable)  # only placed lists state a sex
+    return Entry(value, raw.get("sex", ANY), raw["stratum"], raw["format"], _label_key(raw, usable, lang), False, usable)  # only placed lists state a sex
 
 
-def _country_entry(raw: dict) -> Entry:
-    phrases = tuple(_phrase(carrier["text"], carrier["sex"]) for carrier in raw.get("carriers", ()))
-    return Entry(raw["value"], raw.get("sex", ANY), raw["stratum"], raw["format"], raw.get("labels", ""), True, tuple(phrase for phrase in phrases if phrase.cue))
+def _country_entry(raw: dict, lang: str) -> Entry:
+    phrases = tuple(phrase for carrier in raw.get("carriers", ()) if (phrase := _phrase(carrier["text"], carrier["sex"])).cue)
+    return Entry(raw["value"], raw.get("sex", ANY), raw["stratum"], raw["format"], _label_key(raw, phrases, lang), True, phrases)
 
 
 @functools.cache
 def _found(type_id: str, lang: str, country: str) -> tuple[Entry, ...]:
     """The entries of an entity type for a document: the list of the language, then the list of the country, each value once."""
-    of_language = (_language_entry(raw, country) for raw in _lists(lang).get(type_id, {"entries": ()})["entries"])
-    of_country = (_country_entry(raw) for raw in _lists(country).get(type_id, {"entries": ()})["entries"])
+    of_language = (_language_entry(raw, lang, country) for raw in _lists(lang).get(type_id, {"entries": ()})["entries"])
+    of_country = (_country_entry(raw, lang) for raw in _lists(country).get(type_id, {"entries": ()})["entries"])
     found: dict[tuple[str, str], Entry] = {}
     for entry in (*of_language, *of_country):
         if entry is not None:
@@ -1867,13 +1973,14 @@ def _digit_postcode(way: common.Way, type_id: str, context: Context, home: commo
         return _cued_postcode(way, type_id, context, f"{code}-{common.random_digits(common.owned(context.person, 'zip_plus_4'), 4)}", "ZIP+4")
     if country in POSTCODE_PREFIX and way.takes("with country prefix", POSTCODE_PREFIX[country][1]):
         return _cued_postcode(way, type_id, context, POSTCODE_PREFIX[country][0] + code, "with country prefix")
-    # with the town or the state, which is the cue: that part is left to the annotator pass (a town and an Italian province are LOCATION, an
-    # Australian state is a first-level region: REGION_OR_COUNTRY)
+    # with the town or the state, which is the cue: that part is left to the annotator pass (a town is LOCATION; the code of an Italian
+    # province after its town and an Australian state stand in the region slot of the address: REGION_OR_COUNTRY, item S12 of batch 5)
     if not _structured(context) and way.rng.random() < 0.25:
         if country == "FR":
             return way.styled(inside(f"{code} {place['city']}", code, "with its town (the town is LOCATION)", place["city"]))
         if country == "IT" and place["region"]:
-            return way.styled(inside(f"{code} {place['city']} {place['region']}", code, "with its town (town and province are LOCATION)", place["city"]))
+            format = "with its town (the town is LOCATION, the province code is REGION_OR_COUNTRY)"
+            return way.styled(inside(f"{code} {place['city']} {place['region']}", code, format, place["city"]))
         if country == "AU" and place["region"]:
             return way.styled(inside(f"{place['region']} {code}", code, "after the state (the state is REGION_OR_COUNTRY)", place["region"]))
     return _cued_postcode(way, type_id, context, code, f"{len(code)} digits")
@@ -1988,9 +2095,10 @@ def district_or_county(rng: random.Random, context: Context) -> Made:
 def region_or_country_code(rng: random.Random, context: Context) -> Made:
     """The letter code of the first-level region of the home (OH, VD, SP: where forms of the country write such codes) or the ISO code of
     the country of the document, under a region or a country field label. Never in running text (Unfit): there a code stands inside an
-    address, which is one STREET_ADDRESS span, or is not written. The code of a unit below the first level is not made (the province of an
-    Italian home: RM; a territory of the United States: PR): the name of that unit is a district with the class LOCATION, and one unit
-    must not have two classes. The list holds these codes for the place links, which read the region of a place from them."""
+    address, which is one STREET_ADDRESS span, or is not written. This maker makes no code of a unit below the first level (the province
+    of an Italian home: RM; a territory of the United States: PR). The code of an Italian province stands in the region slot of an address
+    (makers/contact.py) and has the class of the slot there, REGION_OR_COUNTRY (item S12 of batch 5). The list holds these codes for the
+    place links, which read the region of a place from them."""
     if not _structured(context):
         raise Unfit(f"{CODE_TYPE}: a code of a region or a country stands under a field label, never in running text")
     way, lies = common.Way(rng, context, CODE_TYPE), common.home(context).area

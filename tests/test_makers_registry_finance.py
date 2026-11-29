@@ -15,10 +15,10 @@ import random
 import re
 
 import pytest
-from test_taxonomy import CF_ODD, CHECKS, aba_routing, alnum, base58check, digits, iban, luhn, weighted
+from test_taxonomy import CARD_PREFIXES, CF_ODD, CHECKS, aba_routing, alnum, base58check, digits, iban, luhn, weighted
 
 from piily.synth import makers, taxonomy
-from piily.synth.makers import Context, Made, Person, registry_finance
+from piily.synth.makers import Context, Made, Part, Person, registry_finance
 from piily.synth.makers.common import field_labels
 from piily.synth.train_sheets import load_pools
 
@@ -1843,14 +1843,15 @@ def year_of_filing(number: str) -> int:
 
 
 def test_the_numbers_of_the_eu_courts_and_of_three_more_countries():
-    """Spec task 1 and lead item C4: court_case_number gets the three forms of the courts of the European Union (decision D40, J2:
-    "C‑209/03", "T‑12/19", "106/77") and, after the web check, the forms of France, Portugal and Mexico. A case of the EU courts is
+    """Spec task 1 and lead item C4: court_case_number gets the forms of the courts of the European Union (decision D40, J2:
+    "C‑209/03", "T‑12/19") and, after the web check, the forms of France, Portugal and Mexico. A case of the EU courts is
     the own case of an opinion or a judgment of a higher court and of the rows cut from one (fix round: registry_finance.EU_COURT_DOCUMENTS;
-    its test is test_a_case_of_the_eu_courts_is_the_own_case_only_of_a_text_of_such_a_court); every other document has the national form."""
+    its test is test_a_case_of_the_eu_courts_is_the_own_case_only_of_a_text_of_such_a_court); every other document has the national form.
+    Batch 5, item S7: the third form of decision D40 ("106/77", the years before 1989) is no own number any more; a citation keeps it."""
     assert set(served("court_case_number")) == {"US", "MX", *EU_LAW}
     forms = registry_finance.FORMS["court_case_number"]
-    court, general, before = (next(name for name in forms if name.startswith(start)) for start in ("EU Court of Justice", "EU General Court", "EU Court before 1989"))
-    rng, shapes = random.Random(80), {court: r"C[-‑][1-9]\d{0,2}/\d\d", general: r"T[-‑][1-9]\d{0,2}/\d\d", before: r"[1-9]\d{0,2}/\d\d"}
+    court, general = (next(name for name in forms if name.startswith(start)) for start in ("EU Court of Justice", "EU General Court"))
+    rng, shapes = random.Random(80), {court: r"C[-‑][1-9]\d{0,2}/\d\d", general: r"T[-‑][1-9]\d{0,2}/\d\d"}
     seen = collections.Counter()
     for country in EU_LAW:
         for _ in range(300):
@@ -1858,8 +1859,9 @@ def test_the_numbers_of_the_eu_courts_and_of_three_more_countries():
             seen[country, made.format.split(",")[0].split(" (")[0]] += 1
             if made.format in shapes:
                 assert re.fullmatch(shapes[made.format], made.value), made
-                assert (year_of_filing(made.value) >= 1989) == (made.format != before) and year_of_filing(made.value) <= TODAY.year, made
-    assert all(seen[country, "EU Court of Justice"] >= 20 and seen[country, "EU General Court"] >= 5 and seen[country, "EU Court before 1989"] >= 3 for country in EU_LAW)
+                assert 1989 <= year_of_filing(made.value) <= TODAY.year, made
+    assert all(seen[country, "EU Court of Justice"] >= 20 and seen[country, "EU General Court"] >= 5 for country in EU_LAW)
+    assert not [key for key in seen if key[1].startswith("EU Court before")], seen  # item S7
     # 1 of 4 such texts is of the supreme court of the country, where the country has a verified form
     assert all(45 <= seen[country, country] <= 110 for country in ("FR", "PT", "DE")) and "‑" in "".join(sorted(shapes.values())), seen
     for country in ("FR", "PT", "DE"):
@@ -2025,10 +2027,16 @@ def test_a_case_of_the_eu_courts_is_the_own_case_only_of_a_text_of_such_a_court(
     """Review of gate G3: 51 of 61 court numbers of 1,500 sheets had a form of the EU courts, 38 of 38 in the six countries without
     a national form: "Case reference 197/73" on a British summons of 2022, eight rows "208/58" to "475/83" under "Numéro de rôle
     général" in a French docket. A number of the EU courts is the own number of an opinion or a judgment of a higher court and of the
-    rows that were cut from one. Every other document has the national form of its country, or no court number."""
+    rows that were cut from one. Every other document has the national form of its country, or no court number.
+    Batch 5, item S7 (pilot 5: 8 wrong, 5 unclear, 2 ok of 15 old-form own numbers of row sheets): the form of the years before 1989
+    ("106/77") is no own number of a sheet. Its year, 1954 to 1988, had no link to the date of the sheet, and a row sheet is never
+    old. An old number stays in a citation (test_a_citation_has_a_date_its_parties_and_a_case_number)."""
     rng = random.Random(90)
-    court, general, before = (next(name for name in registry_finance.FORMS["court_case_number"] if name.startswith(start))
-                              for start in ("EU Court of Justice", "EU General Court", "EU Court before 1989"))
+    court, general = (next(name for name in registry_finance.FORMS["court_case_number"] if name.startswith(start))
+                      for start in ("EU Court of Justice", "EU General Court"))
+    assert not [name for name in registry_finance.FORMS["court_case_number"] if "before 1989" in name]
+    assert not [form for form in taxonomy.ENTITY["court_case_number"].formats if "before 1989" in form or form.endswith("106/77")]
+    assert not hasattr(registry_finance, "EU_OLD_CASE_DOCUMENTS") and not hasattr(registry_finance, "_eu_case_before_1989")
     assert registry_finance.EU_COURT_DOCUMENTS == {"legal_case_law_opinion", "legal_citation_rows"}
     for document_type in ("legal_docket", "legal_summons", "legal_insolvency_filing", "legal_judgment", "legal_hearing_transcript", "legal_guardianship_order"):
         layout = taxonomy.DOCUMENT[document_type].layout
@@ -2047,11 +2055,11 @@ def test_a_case_of_the_eu_courts_is_the_own_case_only_of_a_text_of_such_a_court(
             for _ in range(200):
                 made = makers.make("court_case_number", rng, in_document(rng, country, taxonomy.DOCUMENT[document_type].layout, document_type=document_type))
                 seen[document_type, made.format] += 1
-                if made.format in (court, general):  # the own case of a text of today was filed in the last years
-                    assert TODAY.year - 5 <= year_of_filing(made.value) <= TODAY.year, made
-    # the form of the years before 1989 is the number of an old judgment: an opinion of today is no such text, rows cut from one can be
-    assert not seen["legal_case_law_opinion", before] and seen["legal_case_law_opinion", court] >= 600 and seen["legal_case_law_opinion", general] >= 100
-    assert seen["legal_citation_rows", before] >= 40 and seen["legal_citation_rows", court] >= 600
+                assert made.format in (court, general) or made.format.startswith(f"{country},"), made
+                if made.format in (court, general):  # the own case of a text of today was filed in the last years: never the form without a letter
+                    assert re.fullmatch(r"[CT][-‑][1-9]\d{0,2}/\d\d", made.value) and TODAY.year - 5 <= year_of_filing(made.value) <= TODAY.year, made
+    for document_type in sorted(registry_finance.EU_COURT_DOCUMENTS):
+        assert seen[document_type, court] >= 600 and seen[document_type, general] >= 100, seen
     # a type without a format that names its documents stands in every document
     assert registry_finance.held_by("lei", "legal_docket", "GB", "en") and registry_finance.held_by("person_full_name", "legal_docket", "GB", "en")
     assert registry_finance.held_by("membership_or_loyalty_number", "retail_loyalty_statement" if "retail_loyalty_statement" in taxonomy.DOCUMENT else "legal_docket", "FR", "fr")
@@ -2184,3 +2192,168 @@ def test_a_portuguese_citation_writes_the_sign_of_a_number_in_the_ways_of_the_te
     assert registry_finance.NUMBER_SIGNS == {"pt": (("n.°", "n.o", "n.º"), (5, 3, 2))}
     for country in ("FR", "DE", "ES", "IT", "GB"):  # the other languages have one form
         assert not [made.text for made in citations(country, 100) if "n.o" in made.text or "{sign}" in made.text]
+
+
+# ---------- batch 5 after pilot 5 (lead decisions of 2026-11-28 09:25 UTC: items M1, M3 and S3; item S7 is in the tests of the EU courts) ----------
+
+SWIFT_HEAD = re.compile(r"\{1:F01([A-Z]{6}[A-Z0-9]{2})[A-Z]XXX\d{10}\}\{2:I(\d{3})([A-Z]{6}[A-Z0-9]{2})XXXXN\}")
+TICKET_CUE = re.compile(r"(?i)ticket|incidencia|vorgang|chamado")
+TRAVEL_TWINS = frozenset(document.id for document in taxonomy.DOCUMENT_TYPES
+                         if any(taxonomy.LABELLED_TWINS.get(entity_type_id) == "order_invoice_ticket_number" for entity_type_id in document.entity_types))
+
+
+def test_the_head_of_a_swift_message_gives_its_two_bank_codes():
+    """Item M1. Pilot 5: 1 of 22 MT103 and 3 of 24 MT940 texts were accepted; 39 of 42 rejects came from the header (32 with a bank
+    code of the sheet glued into "{1:F01...}", 7 with an invented sender code): the sheet asked for block 1 and gave no bank code for
+    it. The module gives the line of blocks 1 and 2 whole: its two bank codes (sender, receiver) are the two BANK_ROUTING_CODE pieces.
+    The tag "{1:" is a tag of the maker (MAKER_TAGS), not of SYNTAX_TAGS: a row there would take the ":86:" code off the MT940."""
+    rng, heads = random.Random(85), set()
+    assert registry_finance.SWIFT_HEADERS == {MT103: "103", MT940: "940"} and registry_finance.SWIFT_HEADER_TYPE == "bic_swift"
+    for document_type, message in registry_finance.SWIFT_HEADERS.items():
+        for country in taxonomy.COUNTRY_KEYS:
+            for _ in range(20):
+                made = registry_finance.swift_header(rng, in_file(rng, country, document_type))
+                found = SWIFT_HEAD.fullmatch(made.text)
+                assert found and len(made.text) == 50 and found.group(2) == message, made
+                sender, receiver = found.group(1), found.group(3)
+                assert sender != receiver and sender[4:6] == receiver[4:6] == registry_finance.ISO_CODES.get(country, country), made
+                assert (made.start, made.end, made.format, made.cue, made.insert) == (6, 44, registry_finance.SWIFT_HEADER_FORMAT, "{1:", False), made
+                assert made.parts == (Part(6, 14, "BANK_ROUTING_CODE", "bic_swift"), Part(36, 44, "BANK_ROUTING_CODE", "bic_swift"))
+                assert [made.text[part.start:part.end] for part in makers.pieces("bic_swift", made)] == [sender, receiver]
+                assert not {sender, receiver} & set(taxonomy.NEVER_LABELLED_CONSTANTS)
+                assert registry_finance.file_tag(document_type, "bic_swift", made) == "{1:"
+                heads.add(made.text)
+    assert len(heads) == 2 * len(taxonomy.COUNTRY_KEYS) * 20
+    # the bank letters are those of the IBAN of the sheet, as in every bank code of the module
+    held = {"bank_account_gb": makers.whole("GB29NWBK60161331926819", "unbroken", "IBAN")}
+    of_sheet = registry_finance.swift_header(rng, dataclasses.replace(in_file(rng, "GB", MT103), values=held))
+    assert of_sheet.text[6:12] == of_sheet.text[36:42] == "NWBKGB" and of_sheet.text[6:14] != of_sheet.text[36:44]
+    # no other document has such a line
+    for document_type in (BAI2, "banking_iso20022_file", "payments_einvoice_xml", "legal_docket"):
+        assert registry_finance.swift_header(rng, in_file(rng, "FR", document_type)) is None
+    assert registry_finance.swift_header(rng, context(rng, "FR")) is None
+    # the tables: the tag is kept as a tag of the maker; SYNTAX_TAGS says nothing new, so the ordinary code keeps its formats and its tags
+    assert registry_finance.MAKER_TAGS["SWIFT MT103"] == registry_finance.MAKER_TAGS["SWIFT MT940"] == ("{1:",)
+    assert "bic_swift" not in registry_finance.SYNTAX_TAGS["SWIFT MT940"] and "{1:" not in table_tags(MT103) | table_tags(MT940)
+    assert registry_finance.SYNTAX_TAGS["SWIFT MT103"]["bic_swift"] == {"": (":52A:", ":57A:", ":53A:", ":56A:")}
+    formats = collections.Counter()
+    for country in ("FR", "DE", "GB", "US"):
+        account_type = f"bank_account_{country.lower()}"
+        for _ in range(40):
+            in_statement, in_transfer = in_file(rng, country, MT940), in_file(rng, country, MT103)
+            code = makers.make("bic_swift", rng, dataclasses.replace(in_statement, values={account_type: makers.make(account_type, rng, in_statement)}))
+            assert registry_finance.file_tag(MT940, "bic_swift", code) == ":86:" and not code.parts, code
+            formats[code.format] += 1
+            code = makers.make("bic_swift", rng, dataclasses.replace(in_transfer, values={account_type: makers.make(account_type, rng, in_transfer)}))
+            assert registry_finance.file_tag(MT103, "bic_swift", code) == code.cue and code.cue in (":52A:", ":57A:", ":53A:", ":56A:"), code
+    assert set(formats) == {"11 characters", "8 characters"} and min(formats.values()) >= 40, formats
+
+
+def test_the_head_of_a_swift_message_stops_with_an_error_when_its_two_codes_cannot_differ(monkeypatch):
+    """Item M1, fix round 2. The code of the receiver is drawn again while it is the code of the sender. The draw had no limit: a bank
+    code without a random part (a later change of its format) would hang the build of every MT103 and MT940 sheet. The receiver is
+    drawn SWIFT_RECEIVER_TRIES times at most; then the maker stops with an error, like the sheet builder (wide_sheets.add_swift_header)."""
+    draws = []
+
+    def fixed(rng: random.Random, context: Context) -> str:
+        draws.append(context.document_type)
+        assert len(draws) <= 1000, "the draw of the receiver code has no limit"
+        return "ABCDFRPP"
+
+    forms = registry_finance.FORMS[registry_finance.SWIFT_HEADER_TYPE]
+    monkeypatch.setitem(forms, "8 characters", dataclasses.replace(forms["8 characters"], build=fixed))
+    rng = random.Random(86)
+    with pytest.raises(RuntimeError, match=r"banking_mt940_statement: .*'ABCDFRPP'"):
+        registry_finance.swift_header(rng, in_file(rng, "FR", MT940))
+    assert registry_finance.SWIFT_RECEIVER_TRIES == 10 and len(draws) == 1 + registry_finance.SWIFT_RECEIVER_TRIES
+    # a document without such a line asks for no code
+    assert registry_finance.swift_header(rng, in_file(rng, "FR", BAI2)) is None and len(draws) == 11
+
+
+def test_the_order_number_beside_a_travel_number_is_never_a_ticket():
+    """Item M3. Pilot 5: 13 of 98 sheets with a travel number and its labelled neighbour (taxonomy.LABELLED_TWINS) had a ticket word as
+    the cue of the neighbour ("Ticket-Nr." beside the number of a travel ticket); 3 of the 10 accepted texts were wrong for sure. The
+    reader takes such a number for a TRAVEL_BOOKING_REFERENCE (masked), the span is REFERENCE_NUMBER (not masked). The formats "ticket"
+    and "ITSM" fit no document type that lists a travel type of LABELLED_TWINS; "order" and "invoice" serve the neighbour there."""
+    rng, seen = random.Random(86), collections.Counter()
+    for document_type in sorted(TRAVEL_TWINS):
+        for index in range(200):
+            made = makers.make("order_invoice_ticket_number", rng, in_file(rng, taxonomy.COUNTRY_KEYS[index % len(taxonomy.COUNTRY_KEYS)], document_type))
+            assert made.format not in ("ticket", "ITSM") and not TICKET_CUE.search(made.cue), (document_type, made)
+            seen[document_type, made.format] += 1
+    assert all(seen[document_type, "invoice"] >= 40 for document_type in TRAVEL_TWINS), seen
+    assert sum(1 for document_type in TRAVEL_TWINS if seen[document_type, "order"] >= 40) >= 15, seen
+    assert registry_finance.TICKET_FORMATS == ("ticket", "ITSM") and registry_finance.TRAVEL_TWIN_DOCUMENTS == TRAVEL_TWINS
+    assert len(TRAVEL_TWINS) == 20 and {"travel_boarding_pass", "travel_pnr_dump", "travel_rail_ticket", "payroll_expense_claim", "family_group_chat"} <= TRAVEL_TWINS
+    # a service desk keeps its tickets: the rule is by document type, not by domain
+    for document_type, formats in (("support_ticket", {"ticket"}), ("it_helpdesk_change_request", {"ticket", "ITSM"}), ("telecom_support_chat", {"ticket", "ITSM"})):
+        assert document_type not in TRAVEL_TWINS and "order_invoice_ticket_number" in taxonomy.DOCUMENT[document_type].entity_types
+        made = [makers.make("order_invoice_ticket_number", rng, in_file(rng, country, document_type)) for country in ("GB", "FR", "ES", "DE", "IT", "BR") for _ in range(40)]
+        found = collections.Counter(one.format for one in made)
+        assert all(found[name] >= 15 for name in formats), (document_type, found)
+        assert sum(1 for one in made if TICKET_CUE.search(one.cue)) >= 15, document_type
+
+
+# The code of a card scheme on the line of the form of payment -> the first digits and the length of its numbers (the first digits
+# as in test_taxonomy.CARD_PREFIXES).
+FOP_SCHEMES = {"VI": (CARD_PREFIXES["Visa"], 16), "CA": (CARD_PREFIXES["Mastercard"], 16), "AX": (CARD_PREFIXES["Amex"], 15)}
+FOP_VALUE = r"CC(VI|CA|AX)(\d{15,16})/(\d\d)(\d\d)"
+
+
+def test_a_reservation_dump_writes_the_card_as_its_form_of_payment():
+    """Item 5 of the final step (it replaces item S3 of batch 5, "a reservation takes only the unbroken format"). Pilot 5b: 6 of 38
+    FOP lines had a tail glued to the number, 4 documents were rejected "value missing: payment_card_number", and 22 of the 28
+    accepted lines wrote an untrue form with a space. The card of a reservation is one value "CC<scheme><number>/<MMYY>" with two
+    labelled pieces, the number (PAYMENT_CARD) and the expiry (CARD_EXPIRY), and the code of the scheme fits the number."""
+    rng, fop, codes = random.Random(87), registry_finance.FOP_CARD_FORMAT, collections.Counter()
+    assert fop == "form of payment of a reservation" and registry_finance.SYNTAX_TAGS["PNR"]["payment_card_number"] == {fop: ("FOP",)}
+    assert [name for name in registry_finance.FORMS["payment_card_number"] if registry_finance.in_syntax("travel_pnr_dump", "payment_card_number", name)] == [fop]
+    for index in range(300):
+        one = in_file(rng, taxonomy.COUNTRY_KEYS[index % len(taxonomy.COUNTRY_KEYS)], "travel_pnr_dump")
+        made = makers.make("payment_card_number", rng, one)
+        match = re.fullmatch(FOP_VALUE, made.text)
+        assert match and made.value == made.text and (made.format, made.cue, made.insert) == (fop, "FOP", False), made
+        code, number, month, year = match.groups()
+        start, length = FOP_SCHEMES[code]
+        assert re.match(start, number) and len(number) == length and luhn(number), made
+        assert made.parts == (Part(4, 4 + length, "PAYMENT_CARD", "payment_card_number"),
+                              Part(len(made.text) - 4, len(made.text), "CARD_EXPIRY", "card_expiry_date")), made
+        assert 1 <= int(month) <= 12 and 12 <= (2000 + int(year)) * 12 + int(month) - (one.today.year * 12 + one.today.month) <= 60, made
+        assert registry_finance.file_tag("travel_pnr_dump", "payment_card_number", made) == "FOP", made
+        codes[code] += 1
+    assert codes["VI"] > codes["CA"] > codes["AX"] >= 15, codes  # the shares of the formats of the three schemes: 4, 3 and 1
+    # the example of the taxonomy has this form and these two pieces
+    (example,) = [form for form in taxonomy.verified_formats("payment_card_number") if taxonomy.description_of(form) == fop]
+    code, number, _, _ = re.fullmatch(FOP_VALUE, taxonomy.example_of(example)).groups()
+    assert taxonomy.spans_of(example) == (number, taxonomy.example_of(example)[-4:]) and re.match(FOP_SCHEMES[code][0], number) and luhn(number)
+    # a reservation lists no type that reads the card or the expiry of the sheet: such a builder would read the digits of the whole value
+    derived = {entity_type_id for entity_type_id, sources in registry_finance.AFTER.items() if "payment_card_number" in sources}
+    assert derived == {"card_last_digits", "card_security_code", "card_track_data"}
+    assert not (derived | {"card_expiry_date"}) & set(taxonomy.DOCUMENT["travel_pnr_dump"].entity_types)
+
+
+def test_no_other_document_writes_a_card_as_a_form_of_payment():
+    """Item 5 of the final step: the form of payment is the form of the FOP line of a reservation alone. No other document type that
+    lists a card number, and no value that is made outside a sheet, gets it; they keep the formats with groups of digits."""
+    rng, fop = random.Random(88), registry_finance.FOP_CARD_FORMAT
+    assert [document_type for document_type, syntax in registry_finance.SYNTAX_FILES.items() if syntax == "PNR"] == ["travel_pnr_dump"]
+    listing = [document.id for document in taxonomy.DOCUMENT_TYPES if "payment_card_number" in document.entity_types and document.id != "travel_pnr_dump"]
+    assert len(listing) >= 15
+    for document_type in listing:
+        made = [makers.make("payment_card_number", rng, in_file(rng, country, document_type)) for country in ("GB", "FR", "ES", "DE", "IT", "BR") for _ in range(20)]
+        assert not [one for one in made if one.format == fop or one.parts or "CC" in one.text], document_type
+    elsewhere = collections.Counter(makers.make("payment_card_number", rng, in_file(rng, "GB", "travel_agent_chat")).format for _ in range(200))
+    assert len(elsewhere) >= 5 and elsewhere["unbroken"] <= 60, elsewhere
+    assert fop in registry_finance.formats_of("payment_card_number", "US", "en")
+    assert fop not in {made.format for country in ("US", "DE", "BR") for made in values("payment_card_number", country)}
+
+
+def test_the_card_of_a_form_of_payment_is_no_sample_number(monkeypatch):
+    """The rule "no sample value of public documentation" looks at a whole value (_built), and here the card number is a piece of
+    it: the builder draws the number again until it is no sample number."""
+    sample, numbers = "4111111111111111", iter(["4111111111111111", "4111111111111111", "4200297727693105"])
+    assert sample in registry_finance.RESERVED_BARE
+    monkeypatch.setattr(registry_finance, "_pan", lambda rng, prefixes, length: next(numbers))
+    rng = random.Random(89)
+    made = makers.make("payment_card_number", rng, in_file(rng, "GB", "travel_pnr_dump"))
+    assert made.text[made.parts[0].start:made.parts[0].end] == "4200297727693105" and sample not in made.text and next(numbers, None) is None

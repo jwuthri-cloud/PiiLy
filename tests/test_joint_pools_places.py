@@ -56,11 +56,12 @@ def test_the_region_slot_of_a_structured_address_has_the_type_of_its_value(count
                 assert part.entity_type == pooled.CODE_TYPE, (piece, made.text)
 
 
-def test_a_province_code_of_italy_is_never_a_region_or_a_country():
-    """Decision 12 of gate G3: an Italian province lies below the first level (the region), so its code (MI, RM, NU) is LOCATION, as its
-    name is. Waits for makers/contact.py (package misc-2): the region slot of a structured address gave the code the class
-    REGION_OR_COUNTRY (measured before: 'NU' in 'ADR:;;Via Roma 12;Nuoro;NU;08100;Italia'). The makers of this package make no province
-    code under a label of a region: the list keeps the 110 codes only for the place links."""
+def test_a_province_code_of_italy_has_the_class_of_its_slot():
+    """Item S12 of batch 5, in place of decision 12 of gate G3: the letter code in the region slot of an address has the class of the slot
+    (class texts of LOCATION, REGION_OR_COUNTRY and POSTAL_CODE). The code of an Italian province (MI, RM, NU) in the region slot of a
+    structured address is a value of the code type, class REGION_OR_COUNTRY ('NU' in 'ADR:;;Via Roma 12;Nuoro;NU;08100;Italia'; makers/contact.py,
+    not a file of this package). Before, it was a district_or_county, class LOCATION, and the class text of POSTAL_CODE said REGION_OR_COUNTRY.
+    The makers of this package make no province code under a label of a region: the list keeps the 110 codes only for the place links."""
     provinces = set(wide_pools.region_codes("IT"))
     assert len(provinces) >= 100 and {"MI", "RM", "NU"} <= provinces
     rng, in_the_slot = random.Random("province code"), Counter()
@@ -74,9 +75,7 @@ def test_a_province_code_of_italy_is_never_a_region_or_a_country():
             except makers.Unfit:
                 continue
             spans = made.parts or (makers.Part(made.start, made.end, taxonomy.ENTITY[type_id].label_class, type_id),)
-            for part in spans:
-                piece = made.text[part.start:part.end]
-                if piece in provinces:
-                    in_the_slot[part.entity_type, part.label_class] += 1
-                    assert part.label_class == "LOCATION" and part.entity_type == "district_or_county", (type_id, piece, made.text)
-    assert in_the_slot["district_or_county", "LOCATION"] >= 100, in_the_slot  # the region slot of the address holds the code of the province
+            in_the_slot.update((type_id, part.entity_type, part.label_class) for part in spans if made.text[part.start:part.end] in provinces)
+    # only the region slot of the address holds the code of a province, and there it has the class of the slot
+    assert set(in_the_slot) == {("address_structured_syntax", pooled.CODE_TYPE, "REGION_OR_COUNTRY")}, in_the_slot
+    assert in_the_slot["address_structured_syntax", pooled.CODE_TYPE, "REGION_OR_COUNTRY"] >= 100, in_the_slot

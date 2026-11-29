@@ -36,9 +36,14 @@ disability (_not_mental_health), an addiction to a substance, a sleep problem an
 and no administrative health status (_degree, _administrative); an addiction service, a therapy of another kind and a job are no psychiatric
 care (_psychiatric_care); the name of a syndrome is no karyotype and a tumour marker no carrier status (_genetic); a kinship without a result
 word is no result (_kinship). The lists of 2026-11-24 were split by code along
-these borders, without a model call (results/logs/v2_build/pools-health/migrate_pools.py; the fix round of wave 2: fix/migrate_fix.py). A record says what it took from and gave to
-other lists ("moved_in", "moved_out"), and the record of a prompt says when its stratum came from another list or was filled by code and
-never asked ("moved"). The file of a scope is written in one step (write_scope).
+these borders, without a model call (results/logs/v2_build/pools-health/migrate_pools.py; the fix round of wave 2: fix/migrate_fix.py).
+The labelled piece of an annotated list (a value, the span of a carrier) is the term alone: a piece that starts with a verb, an answer word or
+the negation word of a denied fact, or that is such a word alone, is dropped (piece_fault; item S11 of batch 5, the lists were corrected by
+results/logs/v2_build/batch5/pools/s11_edit.py). An aid, a device, a guide dog and a sign language alone are no impairment: the find prompt
+gives an aid in words the class MEDICAL_PROCEDURE, and the list of medical_device_or_implant holds the aids (_impairment; item 7 of the final
+step before the run of 30,000 sheets, the lists were corrected by results/logs/v2_build/final_step/pools/item7_edit.py). A record says what it
+took from and gave to other lists ("moved_in", "moved_out"), and the record of a prompt says when its stratum came from another list or was
+filled by code and never asked ("moved"). The file of a scope is written in one step (write_scope).
 
 The border between REGION_OR_COUNTRY and LOCATION (decision S05, wave 3). The list of region_or_state of a country holds only what the gazetteer
 (gazetteer.region_of) knows as a first-level region of its state or as a larger area of it (_first_level). A unit below the first level (a
@@ -86,12 +91,14 @@ from .makers.pooled import (
     FIELD_LABELS,
     FOREIGN_SPELLING,
     NO_ESZETT,
+    OUTSIDE_FIRST_WORDS,
     DISTRICT_LABELS,
     POSTCODE_SHAPE,
     REGION_LABELS,
     REGION_LEVEL,
     SLOT,
     WIDE_POOLS,
+    outside_word,
     scope_file,
 )
 from .pools import ALLOWED_MODELS, COUNTRIES
@@ -559,7 +566,9 @@ REVIEWED_OUT_WAVE_3 = {
     ("es", "care_directive_or_donor_status"): {"DNAR"},
     ("it", "care_directive_or_donor_status"): {"negato il consenso alla donazione"},
     ("fr", "care_directive_or_donor_status"): {"personne de confiance désignée"},
-    ("pt", "mental_health_condition"): {"transtorno de jogos eletrónicos", "vício em videojogos", "PHDA", "dislalia", "défice cognitivo", "síndrome de Down",
+    # Emotional lability is a symptom and no term of the fixed list of MENTAL_HEALTH (taxonomy.CLASS): the blind read of pilot 5 ruled the span
+    # 'labilidad emocional' a wrong class (item S11 of batch 5). The same term in Portuguese and Italian leaves with it.
+    ("pt", "mental_health_condition"): {"labilidade emocional", "transtorno de jogos eletrónicos", "vício em videojogos", "PHDA", "dislalia", "défice cognitivo", "síndrome de Down",
                                         "trissomia 21", "síndrome do X frágil", "perturbação da linguagem", "transtorno de linguagem",
                                         "atraso global do desenvolvimento", "atraso no desenvolvimento", "necessidades educativas especiais",
                                         "atraso cognitivo"},
@@ -568,18 +577,37 @@ REVIEWED_OUT_WAVE_3 = {
                                         "cognitive impairment", "dysphasia", "developmental language disorder", "specific language impairment",
                                         "language processing disorder", "auditory processing disorder", "Fragile X syndrome"},
     ("fr", "mental_health_condition"): {"dysphasie", "trisomie 21", "trouble du langage", "troubles cognitifs", "haut potentiel et TDAH"},
-    ("es", "mental_health_condition"): {"discapacidad cognitiva", "trastorno específico del lenguaje", "síndrome de Down", "altas capacidades con TDAH",
+    ("es", "mental_health_condition"): {"labilidad emocional", "discapacidad cognitiva", "trastorno específico del lenguaje", "síndrome de Down", "altas capacidades con TDAH",
                                         "autista", "necesidades educativas especiales por TEA"},
     ("de", "mental_health_condition"): {"Entwicklungsverzögerung", "Down-Syndrom", "Trisomie 21", "Sprachentwicklungsstörung", "Wahrnehmungsstörung",
                                         "Sonderpädagogischer Förderbedarf geistige Entwicklung", "Förderschwerpunkt Lernen",
                                         "Schwerhörigkeit und Lernstörung"},
-    ("it", "mental_health_condition"): {"deficit cognitivo", "disabilità cognitiva", "ritardo cognitivo", "disturbo del linguaggio",
+    ("it", "mental_health_condition"): {"labilità emotiva", "deficit cognitivo", "disabilità cognitiva", "ritardo cognitivo", "disturbo del linguaggio",
                                         "disturbo specifico del linguaggio", "sindrome di Down", "BES", "plusdotazione", "trisomia 21",
                                         "sindrome dell'X fragile"},
     ("CO", "self_help_group_membership"): {"Cocainómanos Anónimos", "SMART Recovery", "Jóvenes de Alcohólicos Anónimos", "Heroinómanos Anónimos"},
     ("AR", "self_help_group_membership"): {"Jóvenes de Alcohólicos Anónimos", "Cruz Azul"},
 }
-for _key, _values in REVIEWED_OUT_WAVE_3.items():
+# What the final step before the run of 30,000 sheets took out (item 7; lead check of batch 5, result "pool-edits", and the scan of the step).
+REVIEWED_OUT_FINAL_STEP = {
+    # A need of care or of support named without its verb is no impairment (item S11 put the verb outside: "needs [help with transfers]"; fix
+    # round 1 of batch 5 took out "requires supervision" for the same reason), and a workstation and an interpreter are no impairment either.
+    ("en", "disability_or_impairment"): {"full-time care", "help with transfers", "assistance with dressing", "assistance with toileting", "prompting to eat",
+                                         "24-hour care", "help with feeding"},
+    ("es", "disability_or_impairment"): {"ayuda para las transferencias", "ayuda para vestirse", "ayuda para comer"},
+    ("it", "disability_or_impairment"): {"aiuto nei trasferimenti", "assistenza per l'igiene personale", "postazione ergonomica"},
+    ("pt", "disability_or_impairment"): {"ajuda nas transferências", "supervisão constante"},
+    ("de", "disability_or_impairment"): {"Hilfe beim Transfer", "Hilfe bei der Körperpflege", "Hilfe beim Essen", "Hilfe beim Ankleiden", "Lagerungshilfe",
+                                         "Gebärdensprachdolmetscher"},
+    ("fr", "disability_or_impairment"): {"aide aux transferts nécessaire", "besoin d'aide pour les repas"},  # the need with its need word
+    # A device in the list of diagnoses: "Cochlea-Implantat" is a value of the list of medical_device_or_implant (MEDICAL_PROCEDURE).
+    ("de", "diagnosis_or_condition"): {"Cochlea-Implantat"},
+    # Two substances in one piece: the find prompt gives each substance its own span.
+    ("en", "drug_use"): {"cocaine and alcohol"}, ("it", "drug_use"): {"cocaina e cannabis", "cocaina e alcol"}, ("de", "drug_use"): {"Kokain und Alkohol"},
+    # "ocasional" is the frequency of the use ("consumo de [alcohol] ocasional"): the list holds the substance and the whole phrase.
+    ("es", "alcohol_use"): {"alcohol ocasional"},
+}
+for _key, _values in (*REVIEWED_OUT_WAVE_3.items(), *REVIEWED_OUT_FINAL_STEP.items()):
     REVIEWED_OUT[_key] = REVIEWED_OUT.get(_key, set()) | _values
 # Field labels removed by hand: language -> label id -> labels. A label must fit every value of its list.
 REVIEWED_OUT_LABELS = {
@@ -988,6 +1016,29 @@ def _not_mental_health(value: str, stratum: str) -> str:
     entry of the mental-health lists."""
     known = wide_kinds.is_mental_health_term(value) or MENTAL_HEALTH_FORM.search(wide_kinds.without_accents(value))
     return "mental_health" if known else ""
+
+
+# An aid, a device, a guide dog or a sign language at the start of a value, in the six languages. The find prompt gives "an implant or an aid in
+# words (pacemaker, hearing aid)" the class MEDICAL_PROCEDURE and the list of medical_device_or_implant holds the aids, so the bare name is no
+# value of the list of disability_or_impairment (HEALTH_CONDITION). The person who uses one is a term of that list: "hearing aid user",
+# "Rollstuhlfahrer" (one word), "usuaria de andador" and "personne en fauteuil roulant" (the aid does not stand first).
+BARE_AID = re.compile(
+    r"(?:walking (?:frame|stick|aid)|zimmer frame|(?:white |long )?cane|rollator|walker|(?:electric |powered? |manual )?wheelchair|crutch(?:es)?|hearing aids?"
+    r"|cochlear implant|screen reader|stairlift|mobility (?:scooter|aid)|hoist|communication (?:device|aid)|sign language|prosthesis|prosthetic (?:leg|arm|limb)"
+    r"|(?:guide|assistance) dog"
+    r"|(?:elektro)?rollstuhl|gehhilfe|gehstock|gehbock|krücken|(?:unterarm)?gehstützen|blindenstock|langstock|blinden(?:führ)?hund|führhund|assistenzhund"
+    r"|hörgeräte?|cochlea-implantat|(?:bein|arm)?prothese|treppenlift|toilettenstuhl|gebärdensprache"
+    r"|fauteuil (?:roulant|électrique)|déambulateur|cannes?|béquilles?|prothèse|appareils? auditifs?|implant cochléaire|lève-personne|scooter|monte-escalier"
+    r"|chien[ -]guide|chien d'assistance|langue des signes"
+    r"|silla de ruedas|andador|bastón|muletas?|audífonos?|prótesis|implante coclear|perro (?:guía|de asistencia)|lengua de (?:signos|señas)"
+    r"|sedia a rotelle|carrozzina|girello|deambulatore|bastone|stampell[ae]|(?:ausilio|apparecchio) acustico|protesi|impianto cocleare|sollevatore|montascale"
+    r"|cane guida|lingua dei segni"
+    r"|cadeira de rodas|andarilho|bengala|aparelhos? auditivos?|prótese|cão[ -]guia|língua (?:gestual|de sinais)|libras)(?![\w-])(?! users?\b)", re.IGNORECASE)
+
+
+def _impairment(value: str, stratum: str) -> str:
+    """The check of the list of disability_or_impairment: no term of the mental-health lists (_not_mental_health) and no bare aid (BARE_AID)."""
+    return _not_mental_health(value, stratum) or ("aid_or_device" if BARE_AID.match(value) else "")
 
 
 # A contraception method, a fertility treatment and an abortion are entries of their own lists (HEALTH_CONDITION; the lead's decision B9, option
@@ -1441,7 +1492,7 @@ POOLS: tuple[Pool, ...] = (
         S("shorthand", 40, "abbreviations and shorthand of diagnoses that charts and discharge letters of these countries use (HTA, BPCO, DT2, COPD, KHK, AVC), and rare diseases"),
     ), check=_not_mental_health,
         rules="No mental-health conditions, no allergies, no pregnancy states: they have their own lists. One carrier in three may deny or suspect the condition."),
-    Pool("disability_or_impairment", "placed", SONNET, check=_not_mental_health, lang=(
+    Pool("disability_or_impairment", "placed", SONNET, check=_impairment, lang=(
         S("terms", 40, "disabilities and impairments said of a person, in the person-first and the adjective forms (wheelchair user, malvoyant, gehörlos, hipoacúsica, "
           "amputee, sordomudo)"),
         S("records", 40, "the phrases that records, school files and HR files use for a functional limitation of a person (registered blind, mobilité réduite, "
@@ -1450,10 +1501,12 @@ POOLS: tuple[Pool, ...] = (
           "impairments, and partial loss of sight or hearing"),
         S("named", 40, "disabilities by the name of the condition, as disability files, school files and benefit claims state them (cerebral palsy, spina bifida, "
           "Down syndrome, muscular dystrophy, deafblindness, acquired brain injury, short stature)"),
-        S("functional", 40, "functional descriptions of a disability in care assessments and workplace adjustments, as a short term (uses a walking frame, "
-          "non-ambulatory, limited hand function, legally blind, profoundly deaf, sign language user, needs help with transfers, reduced stamina)"),
+        S("functional", 40, "functional descriptions of a disability in care assessments and workplace adjustments, as a short term (non-ambulatory, "
+          "limited hand function, legally blind, profoundly deaf, sign language user, unable to climb stairs, reduced stamina)"),
     ), rules="No mental-health condition, no learning disorder, no autism and no intellectual disability: they have the list of mental_health_condition. No "
-             "official degree and no care level: they have their own list."),
+             "official degree and no care level: they have their own list. No aid and no device alone (walking frame, hearing aid, white cane, sign "
+             "language): they have the list of medical_device_or_implant; the person who uses one is a term (wheelchair user, hearing aid user). No need "
+             "of care or of support alone (help with transfers, full-time care)."),
     # The fixed list of the class MENTAL_HEALTH (decision D44.2). Label space v2 took out of the v1 list: the addictions to a substance (list
     # addiction_or_dependence), self-harm and suicidality (their own list), sleep problems and the diseases of chapter G (list of diagnoses),
     # and the mood words (no entry). It took in the terms of the fixed list that the lists of diagnoses and of disabilities held (the stratum
@@ -2293,6 +2346,20 @@ def with_agreement(entry: dict, language: str, names: bool, fixed: Counter) -> l
     return carriers
 
 
+def piece_fault(pool: Pool, piece: str, language: str) -> str:
+    """"outside_word" when the labelled piece of a placed list of an annotated class starts with a word that stands outside the span (a verb, an
+    answer word, the negation word of a denied fact: makers/pooled.py outside_word), or is such a word alone as a text writes it ("smokes",
+    "fuma"; the code "USA" is not the verb "usa"), else "". The annotator pass labels the term alone, and a sheet piece with other ends gives
+    the same class two ways to end a span."""
+    annotated = pool.kind == "placed" and taxonomy.CLASS[taxonomy.ENTITY[pool.type_id].label_class].completion == "annotated"
+    return "outside_word" if annotated and (outside_word(piece, language) or piece in OUTSIDE_FIRST_WORDS[language]) else ""
+
+
+def span_fault(pool: Pool, text: str, language: str) -> str:
+    """piece_fault of the span of a carrier that carrier_fault accepted."""
+    return piece_fault(pool, text[text.index("[") + 1:text.index("]")], language)
+
+
 def reviewed_out(scope: str, list_id: str, value: str) -> bool:
     return value in REVIEWED_OUT.get((scope, list_id), ())
 
@@ -2302,7 +2369,8 @@ def clean_placed(pool: Pool, stratum: Stratum, items: list[dict], scope: str, dr
     for item in items:
         entry = {"value": item["value"].strip(), "sex": stratum.sex or item["sex"], "stratum": stratum.key, "format": stratum.format,
                  "labels": label_id(pool.type_id, stratum), "carriers": []}
-        fault = value_fault(entry["value"], language, pool.names) or list_fault(pool, entry["value"], stratum.key, scope)
+        fault = (value_fault(entry["value"], language, pool.names) or list_fault(pool, entry["value"], stratum.key, scope)
+                 or piece_fault(pool, entry["value"], language))
         if not fault and reviewed_out(scope, pool.type_id, entry["value"]):
             fault = "reviewed_out"
         if fault:
@@ -2310,7 +2378,7 @@ def clean_placed(pool: Pool, stratum: Stratum, items: list[dict], scope: str, dr
             continue
         for carrier in item["carriers"]:
             text = carrier["text"].strip()
-            fault = "field_only" if stratum.field_only else carrier_fault(text, carrier["sex"], entry, language, pool.names)
+            fault = "field_only" if stratum.field_only else carrier_fault(text, carrier["sex"], entry, language, pool.names) or span_fault(pool, text, language)
             if fault:
                 dropped[f"carrier:{fault}"] += 1
             elif text not in [kept["text"] for kept in entry["carriers"]]:
@@ -2934,12 +3002,13 @@ def recheck(record: dict, pool: Pool, scope: str) -> dict:
         if pool.kind == "placed":
             entry = {**entry, "sex": stratum.sex or saved["sex"], "labels": label_id(pool.type_id, stratum)}
         fixed["entry_sex_set"] += entry.get("sex") != saved.get("sex")
-        fault = value_fault(SLOT.sub("x", entry["value"]), language, pool.names) or list_fault(pool, entry["value"], entry["stratum"], scope)
+        fault = (value_fault(SLOT.sub("x", entry["value"]), language, pool.names) or list_fault(pool, entry["value"], entry["stratum"], scope)
+                 or piece_fault(pool, entry["value"], language))
         if not fault and reviewed_out(scope, pool.type_id, entry["value"]):
             fault = "reviewed_out"
         kept = []
         for carrier in entry.get("carriers", ()):
-            carrier_reason = carrier_fault(carrier["text"], carrier["sex"], entry, language, pool.names)
+            carrier_reason = carrier_fault(carrier["text"], carrier["sex"], entry, language, pool.names) or span_fault(pool, carrier["text"], language)
             if carrier_reason:
                 dropped[f"carrier:{carrier_reason}"] += 1
             else:

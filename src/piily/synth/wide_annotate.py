@@ -97,7 +97,13 @@ How it works:
 - When an answer cannot be used (a context is not in the text, a context does not place its quote, a
   candidate has no decision, the review names a number that no span has, the answer stopped at the token
   limit), the model is asked once more with the reason. Then the document is rejected (NotPlaced, a
-  write.Rejected that holds the tokens of all calls).
+  write.Rejected that holds the tokens of all calls): no document gets a part of its spans. Since the final step
+  (item 3) every stop at the token limit is such an answer, also when a text block stands before the cut (pilot 5b
+  accepted 3 documents after such a response), and the call after it gets a larger limit (larger_limit). The pass
+  gives one entry for each answer of a find step that could not be used, with its step, its stop reason and its
+  problems (unusable_answer): on its result and on every NotPlaced, so that the row of the document can log them. A
+  response that did not end by itself (a refusal) rejects the document as NotFinished, a NotPlaced too: the entries of
+  the answers before it reach the row like those of every other reject of the pass.
 - A new span can stand on a look-alike of the sheet that has no date or amount shape ("Weight at last check:
   33 kg" for the weight of a parcel). The pass does not judge this: wide_write.check_lookalikes rejects the
   document after the pass.
@@ -280,7 +286,9 @@ What wave 2 of round 5 changed and measured (package annotator-rules; scripts an
     - No rule for the citation of a court decision (decision D40, J1 to J6) was added. Measured without one: on two made-up texts (en, de)
       25 of 25 expected cases are right in 1 run with prompt d20ec927c94b and in 1 run with 22b9a4fbd366 (each organisation as a party
       without the words "and Others", the date of each decision, no span on an ECLI code, a paragraph number or the citation of a statute).
-      "BGH" before a German citation was ORGANIZATION in 1 of the 2 runs.
+      "BGH" before a German citation was ORGANIZATION in 1 of the 2 runs. Since the final step (item 8) the prompt holds two
+      sentences for such a text: the class text of ORGANIZATION says that the court in the citation of a decision has no label, and
+      the OCCUPATION rule shows the job noun before a name in a heading in capitals (OPINION OF [ADVOCATE GENERAL] BELL).
     Prompt 22b9a4fbd366 (105,862 characters; the entity types of the other packages of wave 3 are in it), first step and review, empty
     sheet, 2 runs: the three family-history fields have no span in 2 of 2; "Regular medication: nil" is one span and "Recreational drugs:
     never" has the span on the term in 2 of 2; the four terms and the four amounts of two maintenance texts (en, fr) are INCOME in 2 of 2.
@@ -292,6 +300,58 @@ What wave 2 of round 5 changed and measured (package annotator-rules; scripts an
     "DTM+329" are the birth date of the passenger and stay with the sheet. On train_wide_r2r3_v2s2 the 201 form stands 6 times in 3
     documents and each place has a DATE span with the same ends from the model; the other form stands 0 times. The frozen kind code
     types both forms date_partial, so the stamp is a DATE, not a TIMESTAMP, until wide_kinds knows it (backlog).
+- Batch 5 (after pilot 5; lead decisions D3 and D4 of 2026-11-28; 0 model calls; scripts and numbers in results/logs/v2_build/batch5/annotator).
+  Nothing here is measured live: pilot 5b measures it.
+  - CRIMINAL_RECORD (item M5). The gate of pilot 5 had agreement 0.792 (72 and 72 spans, 57 in both); 17 of the 30 one-run spans were a denied
+    conviction or a no-record field, and three rules gave three ends ("the negation and the verb stay outside", "[sin antecedentes penales]",
+    "[casier judiciaire : néant]"). One end rule now, in the rule on denied facts: the span is the record or offence term with its own
+    adjectives; the negation, the verb, a time word and a field name that is not the term stay outside; a no-record status keeps its span on
+    the term ("sin [antecedentes penales]", "[Vorstrafen]: keine"). The health fields keep the one span of lead decision B7 ("[Allergies:
+    none]"). Two more sentences: a sentence is one span with its suspended part, and a measure that is only proposed or named in passing is a
+    span. Not settled: the points of a licence with or without the register after them (1 pair of the gate; the examples of the prompt and of
+    the taxonomy show both ends). Fix round 1: a field of licence points or of a driving ban ("[Punkte in Flensburg: 5]", "[Permis de conduire :
+    suspendu 6 mois]", wave 2) is named as the one exception to the end rule in both rules; before, such a field fitted "the field name stays
+    outside" too. No end changes. The lead can take the other way (the field name outside) with one text change. Fix round 2: the exception
+    holds only with a count or a length as the value; a search field with a record term ("no [record] found") is told from the bare no hit
+    of a screening; the Italian time word of the list is "pregresse" ("precedenti" is the head noun of "[Precedenti penali]").
+  - MEDICAL_PROCEDURE and OCCUPATION (item M6). The blind read of 100 documents had 13 known misses of MEDICAL_PROCEDURE beside 43 spans and 5
+    of OCCUPATION beside 34. New cases: a test named without a value in a sentence, a later and shorter mention of a procedure or a device, a
+    job title in a closing signature block and in a field that describes a person, and one rule for a job noun right before a name (a span;
+    a short title like Dr. is none). The risk is more spans on instructions and on general job nouns: no case shows one. Fix round 1, three
+    points where two sentences gave two ends, each settled the way of the older text: a title written in full before a name ("la doctora X",
+    "Maître X") is none like "Dr." (class text of OCCUPATION; 5 of 12 job or title nouns before a name in pilot 5 are of this kind, count of a
+    reviewer); an order to the staff in the imperative is an instruction of rule (1) and has no span; a later mention of a test on a line that
+    says only that it is normal has none. Fix round 2: that last clause stood before six span cases and four of them are a line that says
+    that a device is right ("Lage des [Stents] regelrecht"): the exception is now a sentence of its own, on a test only, after the cases.
+    The titles in full that are none are a closed list (Doctor, Professor, Maître); every other job noun in full before a name is a span
+    ("l'[avvocato] X"). A request to the staff has a word of address (please, bitte, merci de); a plan line of a note keeps its span
+    ("Plan: repeat [FBC] in one week"). The last two are choices of the fix round, open for the lead.
+  - A place after "born and raised in" (item M4): one case line in the rule on places; the class comes from wide_kinds.birth_place_cue, whose
+    word list now holds "regional" and other words for the kind of area. On the 1,763 spans of the LOCATION family in the 2,147 accepted
+    documents of pilot 5, 3 change from "far" to "near", all "regional [Victoria]" or "regional [New South Wales]" after a birth verb. The
+    French and the Italian case of the line have no cue of code: the kind call of the model types them.
+  - A quote of ORGANIZATION or LOCATION is placed only between word boundaries (item S4, quote_places): 1 of the 1,465 spans of these families
+    that the pass added in pilot 5 stood inside a token ("TP" in "Flight TP1694"). The boundaries are those of the text, not of the context
+    string: a second answer with the context "Flight TP" does not place the quote (fix round 1).
+- Final step (after pilot 5b; lead decisions E1 to E8 of 2026-11-28; 0 model calls; scripts and numbers in
+  results/logs/v2_build/final_step/annotator). Nothing here is measured live: the paired gate on the 300 pilot-5 documents and the
+  targeted check measure it.
+  - Birth place (item 1; wide_kinds only). 2 birth places of pilot 5b had no PLACE_OF_BIRTH ("nata e cresciuta in provincia di [Rovigo]",
+    "Né et élevé en [région parisienne]"): the French and the Italian form of "born and raised" and the first person of the Spanish and
+    the Portuguese verb had no cue of code. Now they have one, so code types all six cases of the line of batch 5. Replay on the 2,670
+    spans of the LOCATION family in the accepted documents of pilots 5 and 5b: 4 change to "near", the 4 known cases, and 0 others.
+    Known look-alike: the birth of an animal ("Le veau est né et élevé en [France]").
+  - Unusable answers (item 3). Every stop at the token limit is an unusable answer, also after a text block. The call after it has twice
+    the limit, up to MOST_TOKENS. The pass returns one entry per unusable answer (unusable_answer). The kind call (wide_kind_model, frozen
+    in the step) has the strict rule through write.finished_answer, but the same limit on its second call and no entry.
+  - One small text step (item 8; this module adds 1,539 characters and 22 span cases). OCCUPATION: the job noun of a heading in capitals
+    ("OPINION OF [ADVOCATE GENERAL] BELL"; the sheet labels the same noun, item 6), a title with an article in a closing block ("Die
+    [Gerichtsschreiberin]"), and the role nouns of a closing line (no label). HEALTH: a group word for tests ("[Estudios de sangre]
+    pendientes"), one end for a control word (outside the span, unless it is one word with the test or has just an adjective after it),
+    the specialty that a visit names, the scope of the request rule (a test or a check only), and a fourth kind in the recall paragraph.
+    The class texts of the step are of package taxonomy (the title before a name, the court of a citation, the field of points or of a
+    ban). Not ruled by the lead, so not shown: a notary alone in a closing line, the adjective of a specialty ("sorveglianza
+    oncologica"), a request in a letter to another doctor.
 - Known noise of the kind step (measured by package kinds, wave 1): a psychiatric symptom outside the fixed list (thought disorder,
   anxious mood, impulsive traits) is MENTAL_HEALTH in one call and HEALTH_CONDITION in the next; a drug class inside a therapy
   phrase is MEDICATION or MEDICAL_PROCEDURE.
@@ -412,6 +472,7 @@ if len(set(FIND_CLASSES)) != len(FIND_CLASSES) or set(FIND_CLASSES) != {taxonomy
     raise ValueError(f"find families: FIND_CLASSES is not the set of the families of the annotated classes: {sorted({taxonomy.family(name) for name in ANNOTATED})}")
 MEMBERS = {family: tuple(name for name in ANNOTATED if taxonomy.family(name) == family) for family in FIND_CLASSES}  # the annotated classes of each family
 HEALTH, LOCATION, DATE_FAMILY, ORGANIZATION = "HEALTH", "LOCATION", "DATE", "ORGANIZATION"  # the families that code tests by name
+NAME_FAMILIES = frozenset({ORGANIZATION, LOCATION})  # a quote of them is a name: it stands as a word of its own (quote_places)
 BIRTH_PLACE = taxonomy.ENTITY["place_of_birth"].label_class  # the one class of the LOCATION family that a birth-place cue asks for
 # The family of every label that a span can carry here: a class of the sheet gives its family, also a closed one (MEDICAL_CODE is of
 # the HEALTH family); a family name, the label of a span of the model, stands for itself.
@@ -493,14 +554,25 @@ SHARPENED_RULES = (
     "pas de [douleur] au repos; sin [fiebre]; Kein Nachweis einer [Teilleistungsstörung]; [cancro da mama] excluído; non riferisce [vertigini]; "
     "niega [enfermedad crónica] o [discapacidad reconocida]; nessuna [reazione avversa] rilevata; sans [effet indésirable] signalé; "
     "sin [efectos adversos] referidos; sin [cirugías previas]; sem [hematúria] significativa; nega [febre] e [dor lombar intensa]. "
+    "A statement about the criminal record of a person has one end rule, whether the text states the record or denies it: the span is the record or "
+    "offence term with its own adjectives, and the negation, the verb, a word of time (prior, previous, antérieur, previos, anteriores, bisher, "
+    "pregresse) and a field name that is not the term stay outside. "
     "A conviction or a charge that the text denies with a verb has its term: the span is the term, and the negation and the verb stay outside: has "
     "never been [convicted]; no [charge] has been brought; n'a jamais été [condamné]; nunca ha sido [condenada]; wurde nie [verurteilt]; non è mai "
     "stato [condannato]; nunca tinha sido [condenado] antes. A conviction that the text states keeps its span on the offence or on the sentence, and "
     "its verb stays outside (condenado a [dois anos de prisão com pena suspensa]). "
-    "A record status that has no term of its own is one span with its negation: [no convictions]; [sin antecedentes penales]; [keine Vorstrafen]; "
-    "[nessun precedente penale]. Where the value of a field says that a record is empty (none, keine, néant, aucun, nessuno, ninguno, nenhum), "
-    "the span runs from the term in the field name to that word: [Eintragungen: keine]; [Vorstrafen: keine]; [Allergies: none]; "
-    "[casier judiciaire : néant]; [Antecedentes penales: ninguno]. A health field is such a field: its name and the word are one HEALTH span, and "
+    "A status of no record keeps its span, and the span is the term alone: no [convictions]; has no prior [criminal record]; aucune [condamnation]; "
+    "absence d'[antécédents judiciaires]; sin [antecedentes penales]; no tiene [antecedentes penales] previos; no constan [condenas] anteriores; "
+    "ausencia de [antecedentes]; keine [Vorstrafen]; nessun [precedente penale]; sem [antecedentes criminais]. "
+    "A field follows the same rule. Where its value holds a term, that term is the span and the field name stays outside: State court search: no "
+    "[record] found; Antécédents judiciaires : aucune [condamnation]; Strafregister: keine [Eintragungen]. A bare no hit of a screening holds no record "
+    "term and has no span, as the rule on CRIMINAL_RECORD says (Sanctions screening: no hit). Where its value is only a word that says "
+    "that the record is empty (none, keine, néant, aucun, nessuno, ninguno, nenhum), the term in the field name is the span and that word stays "
+    "outside: [Criminal record]: none; [casier judiciaire] : néant; [Antecedentes penales]: ninguno; [Vorstrafen]: keine; [Eintragungen]: keine; "
+    "[Precedenti penali]: nessuno; [Antecedentes criminais]: nenhum. The one exception to the end rule is a field of licence points or of a driving "
+    "ban with a count or a length as its value: it is one span from the field name to its value, as the rule on CRIMINAL_RECORD shows. "
+    "In a field of another class whose value is only such a word, the span runs from the term in the field name to that word: [Allergies: none]. "
+    "A health field is such a field: its name and the word are one HEALTH span, and "
     "code gives the span the class of the field, so \"Medication: none\" is one span of the medication class: [Medication: none]; [Implants: None]; "
     "[Traitement en cours : aucun]; [Medicamentos actuales: Ninguno]; [Síntomas actuales: Ninguno]; [Allergien: keine]; [Farmaci in uso: nessuno]; "
     "[Alergias: nenhuma]. A yes or a no as the value is no such word: there the term alone is the span ([Diabetes]: yes). "
@@ -555,8 +627,26 @@ SHARPENED_RULES = (
     "also where no name stands beside it: the field or the signature stands for one person: Worker: [Social worker], Advice and Support Service; "
     "Rédigé par : [assistante sociale]; Atendido por: [trabajadora social]; Der medizinische Sachverständige / [Facharzt für Psychiatrie und "
     "Psychotherapie]; Operatore: [Assistente di Polizia]; Elaborado por: [técnico de apoio infantil]. "
+    "The closing signature block of a letter or a report is such a place, under the name or alone, also where the same title has a span higher up in "
+    "the text, and the whole title is the span: Yours sincerely, / [Consultant Physician]; Hélène Garnier / [Éducatrice spécialisée]; Marta Lozano Vera / "
+    "[Técnica de inserción laboral]; Mit freundlichen Grüßen / Jörg Albers / [Bewährungshelfer]; Distinti saluti / [Assistente sociale]; Atenciosamente, / "
+    "[Técnica superior de reinserção social]. A title with an article is a span there too, and the article stays outside: Die [Gerichtsschreiberin]; "
+    "O [Juiz de Direito]; L'[Ufficiale di polizia giudiziaria]; Pela Primeira Outorgante, a [gerente]. "
+    "A field that describes a person by the job is such a field too, and the employer after the title stays "
+    "outside: Witness 2: [manager] of the shop next door; Témoin 1 : [serveuse] au café d'en face; Testigo 2: [encargado] del bar vecino; Zeuge 1: "
+    "[Verkäuferin] im Kiosk nebenan; Testimone 2: [barista] del locale accanto; Testemunha 1: [gerente] da loja ao lado. "
+    "A job noun written in full right before the name of the person is the job of that person and is a span, like the job after the name: [nurse] Jane "
+    "Hall; l'[avocate] Claire Morel; la [enfermera] Lucía Ramos; der [Generalanwalt] Jonas Brandt; l'[infermiere] Paolo Riva; [instrumentista] Rui "
+    "Calado. The same holds in a heading in capitals, where a form of address can stand between the job noun and the name: OPINION OF [ADVOCATE "
+    "GENERAL] BELL; CONCLUSIONS DE L'[AVOCAT GÉNÉRAL] M. VINCENT; SCHLUSSANTRÄGE DES [GENERALANWALTS] KAISER; CONCLUSIONES DE LA [ABOGADA GENERAL] "
+    "SRA. RUIZ; CONCLUSIONI DELL'[AVVOCATO GENERALE] RIVA; CONCLUSÕES DO [ADVOGADO-GERAL] SOUSA. "
+    "A short title or a form of address before a name is none (Dr., Prof., Me, Ing., Avv., Herr, Mme, Sr.), and three titles written in full "
+    "are none too, in the forms of every language: Doctor, Professor and Maître (Doctor Amy Reid; le docteur Lefèvre; la doctora Elena Vidal; Professor "
+    "Lang; il professor Carlo Neri; a doutora Rita Faria; Maître Dupont). Every other job noun in full before a name is a span, also where its short "
+    "form is a title: l'[avvocato] Dario Conti; el [ingeniero] Luis Pérez; die [Rechtsanwältin] Karin Vogt. "
     "A word for the part that a person has in the document or in a relation "
-    "(supervisor, Vorgesetzter, client, demandeur, titular, testimone, user) is a role noun: no label.",
+    "(supervisor, Vorgesetzter, client, demandeur, titular, testimone, user) is a role noun: no label. "
+    "A role noun alone in a closing line has no label either: Il dichiarante; La locataire; Le vendeur; Die Vorsitzende.",
     "More kinds of status. Custody, adoption and foster care are MARITAL_STATUS: [sole custody]; [garde alternée]; [adoptada]; [alleiniges "
     "Sorgerecht]; in [affido familiare]; em [acolhimento familiar]. A leave or an absence in the work record of a person is OCCUPATION (sick leave "
     "and maternity leave are HEALTH): [unpaid leave]; [congé sans solde]; [excedencia voluntaria]; [unbezahlter Urlaub]; [aspettativa non "
@@ -602,6 +692,9 @@ SHARPENED_RULES = (
     "region and country that the text names as a place is LOCATION, also when it is named once and in passing: la formación en [Barcelona]; "
     "antes de voltar ao [Brasil]; hotel transfer, [Southampton]; Filiale [Ravenna] centro; Bonitätsauskunft der Filiale [Velden]; ein Kunde aus "
     "[Graz]; also in a heading and in the name of a field: 3. DIRECCIÓN EN [COLOMBIA]. "
+    "A place after a birth cue is a span like every other place, the name alone: born and raised in "
+    "regional [Queensland]; née et élevée à [Roubaix]; nació y creció en la provincia de [Mendoza]; geboren und aufgewachsen in [Kassel]; nato e "
+    "cresciuto a [Bari]; nasceu e cresceu em [Joinville]. "
     "Every organisation with a proper name is ORGANIZATION also in the middle of a sentence and in capitals in the first line: liberação pela "
     "[Receita Federal]; [MUNICIPALIDAD DE ROSARIO] above the title of a form. A port, an airport, a station, a square, a hall or a room with a name is a "
     "LOCATION, also when it is named after a person, and then no PERSON_NAME is inside: border post, [Dublin Port]; evento no [Auditório "
@@ -641,14 +734,25 @@ SHARPENED_RULES = (
     "<CtrlSum>; <NbOfTxs>), and an amount column without a currency outside a bank message has none, as the AMOUNT text says.",
     "CRIMINAL_RECORD is more than a conviction. A sentence in day units is one span, and the amount per day stays an AMOUNT: eine [Geldstrafe von "
     "30 Tagessätzen] zu je 25 Euro; la [multa di 30 aliquote giornaliere]; une [amende de 40 jours-amende]; multa de [40 dias]; la [multa de 60 "
-    "días] con cuota diaria de 6 euros; a [fine of 30 day-fines]. A sanction or a proceeding of an authority against the person, a supervision "
+    "días] con cuota diaria de 6 euros; a [fine of 30 day-fines]. "
+    "A sentence is one span with all its parts where they stand together, not its first part alone: the kind and the length of the penalty and the "
+    "part of it that is suspended: [three years' imprisonment, 18 months of it suspended]; une peine de [deux ans d'emprisonnement, dont un an "
+    "assorti d'un sursis probatoire]; [dos años de prisión, con suspensión de la ejecución de la pena]; [zwei Jahre Freiheitsstrafe, davon ein Jahr "
+    "auf Bewährung]; [tre anni di reclusione, di cui uno con pena sospesa]; [três anos de prisão, dos quais um com pena suspensa]. "
+    "A sanction or a proceeding of an authority against the person, a supervision "
     "measure, a hit on a watch list and a traffic offence with points or a ban are spans: [deportation order]; [bracelet électronique]; [orden de "
     "alejamiento]; [Entzug der Fahrerlaubnis]; [obbligo di firma]; [pulseira eletrónica]; [driving ban of 6 months]; [retrait de 4 points]; "
     "[retirada de 4 puntos]; [3 Punkte in Flensburg]; [sospensione della patente per 3 mesi]; [inibição de conduzir por 3 meses]. "
+    "A measure is a span also where a court, a prosecutor or a report only proposes it or asks for it for the person, and where the text names it in "
+    "passing: the report recommends a [community order]; le parquet requiert un [sursis probatoire]; pendant son [contrôle judiciaire]; se propone la "
+    "[prohibición de aproximarse a la víctima]; die Staatsanwaltschaft beantragt ein [Fahrverbot]; il PM chiede gli [arresti domiciliari]; propõe-se a "
+    "[proibição de conduzir veículos]. "
     "A hit on a watch list is the hit word: watch-list screening: [hit]; criblage sanctions : [correspondance positive]; listas de sanciones: "
     "[coincidencia]; Sanktionslistenprüfung: [Treffer]; liste sanzioni: [riscontro positivo]; listas de sanções: [correspondência positiva]. Points and "
     "a ban in a field are one span from the term to its value: [Punkte in Flensburg: 5]; [Points retirés : 4]; [Fahrerlaubnis: für 9 Monate entzogen]; "
-    "[Permis de conduire : suspendu 6 mois]. The stated status of a person as the victim of an offence against the person, or as a protected witness, "
+    "[Permis de conduire : suspendu 6 mois]. Such a field is the one exception to the end rule of a record statement, where a field name stays outside: "
+    "the measure and its count or its length stand on the two sides of the colon. "
+    "The stated status of a person as the victim of an offence against the person, or as a protected witness, "
     "is a span: the status words with the offence: [victim of domestic violence]; [victime de violences conjugales]; [víctima de violencia de "
     "género]; [Opfer häuslicher Gewalt]; [vittima di stalking]; [vítima de violência doméstica]; [protected witness]; [témoin protégé]; [testigo "
     "protegido]; im [Zeugenschutzprogramm]; [testimone di giustizia]; [testemunha protegida]. No label: a fine as an amount alone, which is an AMOUNT "
@@ -671,6 +775,25 @@ SHARPENED_RULES = (
     "Abdomen: [défense] en fosse iliaque droite. A result of the laboratory that is not normal is "
     "one span with what was measured: [Colesterol total levemente elevado]; [Creatinina sérica: elevada]; [Hb 9,8 g/dl]. A line that says "
     "only that an organ or a result is normal has no span: Abdomen blando y depresible; Hemograma sin alteraciones; Spirometrie unauffällig. "
+    "A test, an examination or a check of the patient that a sentence names without a value is a span, the name of the test alone, where the text says "
+    "that it was done, is ordered or is planned: the [full blood count] and the [liver function tests] are in the attached report; un [bilan rénal] de "
+    "contrôle est prévu; se solicitó [hemograma] y [perfil hepático]; [Kontroll-EKG] in drei Monaten; [controllo pressorio] fra quattro settimane; "
+    "recomenda-se [avaliação neuropsicológica]. A group word for tests is a test name too: se aplicaron [pruebas psicométricas]; [Estudios de sangre] "
+    "pendientes; confirmed on [serology]; somministrazione di [test standardizzati di personalità]. A word for a control stays outside the span: "
+    "Kontrolle der [Nierenwerte]; contrôle de la [glycémie]. Only a control word that is one word with the test, or has just an adjective after it, "
+    "stays inside: [Kontroll-EKG]; [controllo pressorio]; [Control renal]. "
+    "A line that says only that the test is normal stays without a span, and a visit or a check-up without "
+    "the name of a test too. The specialty that a visit names is a span: Consulta de acompanhamento em [pediatria]. "
+    "A request that the text addresses to the staff (please, bitte, merci de) is an instruction and has no span: please repeat "
+    "the U&E tomorrow; bitte Blutdruck alle 4 Stunden kontrollieren; merci de recontrôler la glycémie à 22 h. This holds for a test or a check only: a "
+    "drug, a device and a procedure that was done keep their span in a request. A plan line of a note or a letter that "
+    "names the test is no request: the test is planned and is a span (Plan: repeat [FBC] in one week; Procedere: [Langzeit-EKG] ambulant; Plan: "
+    "[ecografía abdominal] en un mes). A later, shorter mention of a procedure, a device or a test of the patient is a span "
+    "like the first, also on a line that says that the device sits right or works: [pacemaker "
+    "implantation] ... the [pacemaker] was checked; [prothèse totale de hanche] ... la [prothèse] est en place; [marcapasos bicameral] ... el "
+    "[marcapasos] funciona bien; [Stentimplantation] ... Lage des [Stents] regelrecht; [protesi d'anca] ... la [protesi] è stabile; [cateterismo "
+    "cardíaco] ... após o [cateterismo]. Only a test on a line that says only that the test is normal stays without a span there: se solicitó "
+    "[hemograma] ... Hemograma sin alteraciones. "
     "A health fact that a chat, a letter or a note states in passing about one "
     "person is HEALTH too: il nipotino è [allergico]; ma fille est [asthmatique]; mein Vater ist [dement]; my son is [diabetic]. A word for a "
     "medical paper or a visit without its content states no fact: portare i referti; l'ordonnance; der Arztbrief; a check-up next week. A "
@@ -742,6 +865,10 @@ REVIEW_SCHEMA = {
 REVIEW_HEAD = "REVIEW OF THE FIRST STEP"  # first line of the prompt of the second step
 FIRST_EFFORT, REVIEW_EFFORT = "high", "high"  # with effort "medium" the model does not think before it answers (measured: 0 thinking tokens)
 CUT_OFF = "the answer stopped at the token limit"
+# The token limit of a call of a find step: FIND_TOKENS and one token per character of the text. The call after an answer that stopped at
+# the limit gets more (larger_limit), up to MOST_TOKENS: over that number the SDK refuses a call without streaming (it is
+# wide_write.WRITE_TOKENS_MOST; wide_write imports this module, so the number stands here once more and a joint test compares the two).
+FIND_TOKENS, MOST_TOKENS = 4000, 21333
 
 # ---- The HEALTH recall step of a dense clinical text (decision D29; see "Third step" in the module text) ----
 RECALL_HEAD = "HEALTH RECALL"  # first line of the prompt of the third step
@@ -804,19 +931,32 @@ class Annotated:
     dropped: the sheet spans that the pass replaces by a longer span of `types`, as the caller gave them: a date of the sheet inside a
     longer time stamp (replaced_dates).
     usage: the tokens and the calls of all steps.
+    unusable: one entry for each answer of a find step that could not be used (unusable_answer), in call order. The step asked once
+    more and the second answer was usable.
     """
 
     types: dict[Span, str]
     dropped: list[Span]
     usage: dict
+    unusable: tuple[dict, ...] = ()
 
 
 class NotPlaced(Rejected):
-    """Two answers in a row of one step could not be used. `usage` holds the tokens of all calls for the document."""
+    """Two answers in a row of one step could not be used. `usage` holds the tokens of all calls for the document. `unusable` holds
+    the entries of the answers of the find steps that could not be used (unusable_answer), in call order: annotate() gives them to
+    every reject of this kind that leaves it; a caller that raises the reject itself (the kind call, wide_remap) gives none."""
 
-    def __init__(self, reason: str, usage: dict) -> None:
+    def __init__(self, reason: str, usage: dict, unusable: tuple[dict, ...] = ()) -> None:
         super().__init__(reason)
-        self.usage = usage
+        self.usage, self.unusable = usage, unusable
+
+
+class NotFinished(NotPlaced):
+    """A response of a model step did not end by itself or at the token limit (a refusal): ask() and the kind call raise Rejected for it
+    (write.finished_answer), and annotate() gives the document this reject with the reason of that Rejected. annotate() gives the
+    class to every plain Rejected of its model steps: a refusal is the only one today ("stop_reason ..."), and a count of refusals
+    reads that reason text, not the class. `usage` holds the tokens of the steps that ended before the response, `unusable` as in
+    NotPlaced."""
 
 
 class PlaceInName(NotPlaced):
@@ -949,7 +1089,7 @@ def system_prompt() -> str:
         f"the title of a physician or of the name of a department (Facharzt für Psychiatrie und {OPEN}?3|Psychotherapie{CLOSE}).\n"
         "- \"missed\": read the document line by line and list each HEALTH span that has no mark, in the form of \"spans\" (class, quote, context), "
         f"each with its kind: {'; '.join(HEALTH_KINDS)}. A word that is none of these kinds is no HEALTH span (debts, conflicts, a quarrel). "
-        "Three kinds are missed most. (1) A finding that the text denies or excludes for the person. The term is the span; the negation word and "
+        "Four kinds are missed most. (1) A finding that the text denies or excludes for the person. The term is the span; the negation word and "
         "words like known, reported, significant stay outside: sin [edemas]; sin [déficit neurológico]; sin signos de [isquemia] ni [trastornos de "
         "conducción]; niega [consumo problemático de alcohol]; sem [hematúria] significativa; sans [effet indésirable] signalé; pas de [fièvre] ni "
         "de [frissons]; keine [Ödeme]; kein Hinweis auf eine [Fraktur]; no [fever] or [chills]; non [vomito] né [diarrea]. (2) A finding in the line "
@@ -957,7 +1097,9 @@ def system_prompt() -> str:
         "[Frecuencia cardíaca: 68 latidos por minuto]; Ultrassonografia: [rins de dimensões reduzidas bilateralmente]; [Hemoglobina: discretamente "
         "reduzida]. (3) A diagnosis, a symptom, a medication with its dose, a procedure, a therapy or a device of the person in the middle of a "
         "long sentence or in a list, also a loss of function or an impairment that the sentence lists after the diagnosis: padece [agorafobia], con "
-        "[evitación marcada de lugares concurridos] y [deterioro funcional laboral parcial]. The use of tobacco, alcohol or drugs by the person is a "
+        "[evitación marcada de lugares concurridos] y [deterioro funcional laboral parcial]. (4) A test or an examination that the text names without a "
+        "value, where it was done, is ordered or is pending, as the HEALTH rule above says: [Estudios de sangre] pendientes; confirmed on [serology]. "
+        "The use of tobacco, alcohol or drugs by the person is a "
         "HEALTH span too, with its status or its amount: [Nikotin 10 Zig/Tag]; [fumador ocasional].\n"
         "- The classes and the rules above hold for this step too. A span is a term, never a clause with its verb: where a sentence states a "
         "finding, the span is the noun phrase or the adjective that carries it (l'attenzione risulta [discontinua]; Die Prostata ist [vergrößert]). "
@@ -1014,23 +1156,35 @@ def in_family(span: Span, family: str) -> bool:
     return FAMILY.get(span.label) == family
 
 
-def quote_places(context: str, quote: str, label_class: str) -> list[int]:
-    """Where the quote stands in its context; an empty list when the context does not place it. `label_class`: the family name of the entry.
+def quote_places(text: str, start: int, end: int, quote: str, label_class: str) -> list[int]:
+    """Where in the text the quote stands inside its context text[start:end]; an empty list when the context does not place it.
+    `label_class`: the family name of the entry.
 
-    A quote that stands at several places counts only between word boundaries ("w" in "88 J., w, kommt wegen"). If it
-    still stands at several places, a name, a date or an amount (context classes) is a span at each of them ("Puebla,
+    The name of an organisation or of a place (NAME_FAMILIES) counts only between word boundaries: "TP" has no place in
+    "Flight TP1694" (batch 5: 1 of the 806 ORGANIZATION spans of the model in the accepted documents of pilot 5 was the first
+    letters of a flight number, 0 of the LOCATION spans). The boundaries of a name are those of the text: the context "Flight TP"
+    ends at the quote, and the "1" that follows it in the text counts. A quote of another family that stands at several places
+    of its context counts only between word boundaries too ("w" in "88 J., w, kommt wegen"), and there the ends of the context
+    are boundaries; at one place it may stand inside a token ("75F", "46-jährig").
+    If a quote still stands at several places, a name, a date or an amount (context classes) is a span at each of them ("Puebla,
     Puebla, a 27 de noviembre": the town and the state); a sensitive term is not placed, because it can be a fact about
     a person at one place and general at the other. A quote that the model wrote in another case stands where the
     context has it ("physio" for "Physio").
     """
-    places = [match.start() for match in re.finditer(re.escape(quote), context)]
+    context = text[start:end]
+    whole_word = between_boundaries(quote)
+    written = whole_word if label_class in NAME_FAMILIES else re.escape(quote)  # the quote as it must stand in the context
+    places = [match.start() for match in re.finditer(written, context)]
     if len(places) > 1:
-        places = [match.start() for match in re.finditer(between_boundaries(quote), context)]
+        places = [match.start() for match in re.finditer(whole_word, context)]
         if len(places) > 1 and label_class in SENSITIVE_FAMILIES:
             return []
     elif not places:
-        places = [match.start() for match in re.finditer(re.escape(quote), context, re.IGNORECASE) if len(match.group()) == len(quote)][:1]
-    return places
+        places = [match.start() for match in re.finditer(written, context, re.IGNORECASE) if len(match.group()) == len(quote)][:1]
+    if label_class in NAME_FAMILIES:
+        in_text = re.compile(whole_word, re.IGNORECASE)  # matched at a place of the text, it sees the characters around the context
+        places = [place for place in places if in_text.match(text, start + place)]
+    return [start + place for place in places]
 
 
 def context_places(context: str, text: str) -> list[tuple[int, int]]:
@@ -1051,15 +1205,16 @@ def place_quotes(entries: list[dict], text: str) -> tuple[list[Span], list[str]]
     """The quotes of an answer as spans of the text, and the entries that have no place.
 
     A quote gets a span at every place where its context stands (context_places). An entry has no place when its context is
-    not in the text or does not place the quote (quote_places, on the context as the text has it).
+    not in the text or does not place the quote (quote_places, on the context as the text has it and, for a name, on the
+    characters of the text around it).
     """
     spans, problems = [], []
     for entry in entries:
         quote, context = unmarked(entry["quote"]), unmarked(entry["context"])
         placed = [
-            Span(start + offset, start + offset + len(quote), entry["class"])
+            Span(place, place + len(quote), entry["class"])
             for start, end in (context_places(context, text) if quote else [])
-            for offset in quote_places(text[start:end], quote, entry["class"])
+            for place in quote_places(text, start, end, quote, entry["class"])
         ]
         if not placed:
             problems.append(f"{entry['class']} quote {entry['quote']!r} in context {entry['context']!r}")
@@ -1106,7 +1261,7 @@ def check_names(text: str, found: list[Span], given: list[Span], usage: Counter)
 def ask(client: anthropic.Anthropic, prompt: str, schema: dict, effort: str, max_tokens: int) -> tuple[dict | None, dict]:
     """One annotator call: write.call with thinking, and with the system prompt in the prompt cache, because it is the same for
     every document and for both steps. The answer is the finished answer of the response (write.finished_answer): None when
-    the model stopped at the token limit inside its answer.
+    the model stopped at the token limit, also when a text block stands before the cut.
 
     input_tokens counts only the tokens that were not read from or written to the cache.
     """
@@ -1120,58 +1275,76 @@ def ask(client: anthropic.Anthropic, prompt: str, schema: dict, effort: str, max
     return (None if text is None else json.loads(text)), usage
 
 
-def first_step(client: anthropic.Anthropic, head: str, text: str, given: list[Span]) -> tuple[list[Span], Counter]:
-    """The spans that the model finds in the text with the given spans and the candidates marked, and the token usage."""
+def larger_limit(max_tokens: int) -> int:
+    """The token limit of the call after an answer that stopped at the limit `max_tokens`: twice that limit, MOST_TOKENS at most, and
+    never under `max_tokens` (a long text has a first limit over MOST_TOKENS)."""
+    return max(max_tokens, min(2 * max_tokens, MOST_TOKENS))
+
+
+def unusable_answer(step: str, answer: dict | None, problems: list[str]) -> dict:
+    """The log entry of an answer that a step could not use: the step ("find", "review" or "recall"), the stop reason of the response and
+    the problems that the next call names. ask() gives no answer only for a stop at the token limit and an answer only for a response
+    that ended by itself, so the answer tells the stop reason."""
+    return {"step": step, "stop_reason": "max_tokens" if answer is None else "end_turn", "problems": problems}
+
+
+def first_step(client: anthropic.Anthropic, head: str, text: str, given: list[Span], unusable: list[dict]) -> tuple[list[Span], Counter]:
+    """The spans that the model finds in the text with the given spans and the candidates marked, and the token usage. Each answer
+    that cannot be used adds its entry to `unusable` (unusable_answer), the list of the document."""
     proposed = candidates(text, given)
     prompt = f"{head}\n\nDOCUMENT\n{marked(text, [*given, *proposed])}"
     usage: Counter = Counter()
     problems: list[str] = []
+    max_tokens = FIND_TOKENS + len(text)
     for _ in range(2):
         retry = f"\n\nAn earlier answer was not usable: {'; '.join(problems)}. Answer again in full." if problems else ""
-        answer, used = ask(client, prompt + retry, SCHEMA, FIRST_EFFORT, max_tokens=4000 + len(text))
+        answer, used = ask(client, prompt + retry, SCHEMA, FIRST_EFFORT, max_tokens=max_tokens)
         usage.update(used, calls=1)
         if answer is None:
-            problems = [CUT_OFF]
-            continue
-        quoted, unplaced = place_quotes(answer["spans"], text)
-        confirmed, undecided = decided(answer["candidates"], proposed)
-        problems = unplaced + undecided
-        if not problems:
-            found = [piece for span in (*quoted, *confirmed) for piece in tidy(text, span)]
-            check_names(text, found, given, usage)
-            return without_overlaps(found, given), usage
+            problems, max_tokens = [CUT_OFF], larger_limit(max_tokens)
+        else:
+            quoted, unplaced = place_quotes(answer["spans"], text)
+            confirmed, undecided = decided(answer["candidates"], proposed)
+            problems = unplaced + undecided
+            if not problems:
+                found = [piece for span in (*quoted, *confirmed) for piece in tidy(text, span)]
+                check_names(text, found, given, usage)
+                return without_overlaps(found, given), usage
+        unusable.append(unusable_answer("find", answer, problems))
     raise NotPlaced(f"annotation not placed: {'; '.join(problems)}", dict(usage))
 
 
-def review(client: anthropic.Anthropic, head: str, text: str, given: list[Span], found: list[Span]) -> tuple[list[Span], Counter]:
+def review(client: anthropic.Anthropic, head: str, text: str, given: list[Span], found: list[Span], unusable: list[dict]) -> tuple[list[Span], Counter]:
     """The spans after the second step: the model sees the spans of the first step, names the wrong ones with the rule that each
     breaks and adds the missed ones.
 
     A wrong span is dropped. A span that the review adds wins over a first-step span that it touches (a corrected class or
-    corrected ends). The usage is that of the review calls alone.
+    corrected ends). The usage is that of the review calls alone. Each answer that cannot be used adds its entry to `unusable`.
     """
     numbered = [Span(span.start, span.end, f"{number}:{span.label}") for number, span in enumerate(found, 1)]
     prompt = f"{REVIEW_HEAD}\n{head}\n\nDOCUMENT\n{marked(text, [*given, *numbered])}"
     usage: Counter = Counter()
     problems: list[str] = []
+    max_tokens = FIND_TOKENS + len(text)
     for _ in range(2):
         retry = f"\n\nAn earlier answer was not usable: {'; '.join(problems)}. Answer again in full." if problems else ""
-        answer, used = ask(client, prompt + retry, REVIEW_SCHEMA, REVIEW_EFFORT, max_tokens=4000 + len(text))
+        answer, used = ask(client, prompt + retry, REVIEW_SCHEMA, REVIEW_EFFORT, max_tokens=max_tokens)
         usage.update(used, calls=1)
         if answer is None:
-            problems = [CUT_OFF]
-            continue
-        wrong = {entry["number"] for entry in answer["wrong"]}
-        unknown = sorted(number for number in wrong if not 1 <= number <= len(found))
-        quoted, problems = place_quotes(answer["missed"], text)
-        if unknown:
-            problems.append(f"no first-step span has the numbers {', '.join(map(str, unknown))}")
-        if not problems:
-            missed = [piece for span in quoted for piece in tidy(text, span)]
-            check_names(text, missed, given, usage)
-            added = without_overlaps(missed, given)
-            kept = [span for number, span in enumerate(found, 1) if number not in wrong]
-            return sorted([*added, *without_overlaps(kept, added)]), usage
+            problems, max_tokens = [CUT_OFF], larger_limit(max_tokens)
+        else:
+            wrong = {entry["number"] for entry in answer["wrong"]}
+            unknown = sorted(number for number in wrong if not 1 <= number <= len(found))
+            quoted, problems = place_quotes(answer["missed"], text)
+            if unknown:
+                problems.append(f"no first-step span has the numbers {', '.join(map(str, unknown))}")
+            if not problems:
+                missed = [piece for span in quoted for piece in tidy(text, span)]
+                check_names(text, missed, given, usage)
+                added = without_overlaps(missed, given)
+                kept = [span for number, span in enumerate(found, 1) if number not in wrong]
+                return sorted([*added, *without_overlaps(kept, added)]), usage
+        unusable.append(unusable_answer("review", answer, problems))
     raise NotPlaced(f"review not placed: {'; '.join(problems)}", dict(usage))
 
 
@@ -1206,27 +1379,29 @@ def repeated_terms(text: str, spans: list[Span]) -> list[Span]:
     return [Span(span.start, span.end, f"?{number}") for number, span in enumerate(sorted(kept), 1)]
 
 
-def health_additions(client: anthropic.Anthropic, head: str, text: str, marks: list[Span]) -> tuple[list[Span], Counter]:
+def health_additions(client: anthropic.Anthropic, head: str, text: str, marks: list[Span], unusable: list[dict]) -> tuple[list[Span], Counter]:
     """The HEALTH spans that the recall call adds to the spans that the text has (`marks`), and the token usage: the model sees every
     span as a mark, decides each further place of a HEALTH term (repeated_terms) and lists the HEALTH spans that have no mark. A new
-    span that touches a mark is dropped.
+    span that touches a mark is dropped. Each answer that cannot be used adds its entry to `unusable`.
     """
     proposed = repeated_terms(text, marks)
     prompt = f"{RECALL_HEAD}\n{head}\n\nDOCUMENT\n{marked(text, [*marks, *proposed])}"
     usage: Counter = Counter()
     problems: list[str] = []
+    max_tokens = FIND_TOKENS + len(text)
     for _ in range(2):
         retry = f"\n\nAn earlier answer was not usable: {'; '.join(problems)}. Answer again in full." if problems else ""
-        answer, used = ask(client, prompt + retry, RECALL_SCHEMA, RECALL_EFFORT, max_tokens=4000 + len(text))
+        answer, used = ask(client, prompt + retry, RECALL_SCHEMA, RECALL_EFFORT, max_tokens=max_tokens)
         usage.update(used, calls=1)
         if answer is None:
-            problems = [CUT_OFF]
-            continue
-        quoted, unplaced = place_quotes(answer["missed"], text)
-        confirmed, undecided = decided(answer["candidates"], proposed)
-        problems = unplaced + undecided
-        if not problems:
-            return without_overlaps([piece for span in (*quoted, *confirmed) for piece in tidy(text, span)], marks), usage
+            problems, max_tokens = [CUT_OFF], larger_limit(max_tokens)
+        else:
+            quoted, unplaced = place_quotes(answer["missed"], text)
+            confirmed, undecided = decided(answer["candidates"], proposed)
+            problems = unplaced + undecided
+            if not problems:
+                return without_overlaps([piece for span in (*quoted, *confirmed) for piece in tidy(text, span)], marks), usage
+        unusable.append(unusable_answer("recall", answer, problems))
     raise NotPlaced(f"health recall not placed: {'; '.join(problems)}", dict(usage))
 
 
@@ -1242,8 +1417,9 @@ def counted(usage: Counter, step, *arguments):
     return result
 
 
-def health_recall(client: anthropic.Anthropic, head: str, text: str, given: list[Span], found: list[Span]) -> tuple[list[Span], Counter]:
-    """The spans after the third step of a dense clinical text, and the token usage of the step.
+def health_recall(client: anthropic.Anthropic, head: str, text: str, given: list[Span], found: list[Span], unusable: list[dict]) -> tuple[list[Span], Counter]:
+    """The spans after the third step of a dense clinical text, and the token usage of the step. The calls of the step add their
+    answers that cannot be used to `unusable`.
 
     HEALTH_RECALL_CALLS recall calls add HEALTH spans (health_additions), each on the same marks: a call does not see what the other
     found. Their additions are united; a span of both calls counts once and the longer of two that overlap stays. Then review()
@@ -1252,10 +1428,10 @@ def health_recall(client: anthropic.Anthropic, head: str, text: str, given: list
     """
     marks = [*given, *found]
     usage: Counter = Counter()
-    additions = [span for _ in range(HEALTH_RECALL_CALLS) for span in counted(usage, health_additions, client, head, text, marks)]
+    additions = [span for _ in range(HEALTH_RECALL_CALLS) for span in counted(usage, health_additions, client, head, text, marks, unusable)]
     if not additions:
         return found, usage
-    checked = counted(usage, review, client, head, text, marks, without_overlaps(additions, marks))
+    checked = counted(usage, review, client, head, text, marks, without_overlaps(additions, marks), unusable)
     return sorted([*found, *checked]), usage
 
 
@@ -1456,7 +1632,9 @@ def annotate(client: anthropic.Anthropic, sheet: WideSheet, text: str, spans: li
     that is no place of birth stands right after a birth-place cue (check_birth_places). Raise NotPlaced when two
     answers in a row of one step, the kind step too, cannot be used, PlaceInName when the model gives an ORGANIZATION span over
     a LOCATION span of the sheet or a LOCATION span inside the name of a body, and UnlabelledPlace when a place or an
-    organisation of the sheet stands once more without a span (check_places); all hold the tokens of all calls.
+    organisation of the sheet stands once more without a span (check_places); all hold the tokens of all calls and, like the
+    result, the entries of the answers of the find steps that could not be used (unusable_answer). Raise NotFinished when a
+    response of a step did not end by itself (a refusal), with the tokens of the steps before it and the same entries.
     """
     if OPEN in text or CLOSE in text:
         raise Rejected("the text holds a mark character")
@@ -1469,13 +1647,19 @@ def annotate(client: anthropic.Anthropic, sheet: WideSheet, text: str, spans: li
     known = [*given, *blocked, *dated]
     head = head_of(sheet)
     usage: Counter = Counter()
-    found = counted(usage, first_step, client, head, text, known)
-    found = counted(usage, review, client, head, text, known, found)
-    if needs_health_recall(sheet, [*given, *found]):
-        found = counted(usage, health_recall, client, head, text, known, found)
-    check_places(text, given, [*known, *found], usage)
-    types = counted(usage, kind_step, client, head, text, taxonomy.DOCUMENT[sheet.document_type].layout, given, sorted([*dated, *found]))
-    return Annotated(types, replaced, dict(usage))
+    unusable: list[dict] = []
+    try:
+        found = counted(usage, first_step, client, head, text, known, unusable)
+        found = counted(usage, review, client, head, text, known, found, unusable)
+        if needs_health_recall(sheet, [*given, *found]):
+            found = counted(usage, health_recall, client, head, text, known, found, unusable)
+        check_places(text, given, [*known, *found], usage)
+        types = counted(usage, kind_step, client, head, text, taxonomy.DOCUMENT[sheet.document_type].layout, given, sorted([*dated, *found]))
+    except NotPlaced as problem:
+        raise type(problem)(str(problem), problem.usage, tuple(unusable)) from None
+    except Rejected as problem:
+        raise NotFinished(str(problem), dict(usage), tuple(unusable)) from None
+    return Annotated(types, replaced, dict(usage), tuple(unusable))
 
 
 def scores(a: int, b: int, both: int) -> dict:

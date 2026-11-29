@@ -3,9 +3,16 @@
 
 import pytest
 
-from piily.synth import taxonomy, wide_kind_model, wide_kinds
+from piily.synth import taxonomy, wide_kind_model, wide_kinds, wide_write
 from piily.synth import wide_annotate as w
-from piily.synth.wide_types import LABEL_SPACE, WideSheet
+from piily.synth.wide_types import (
+    LABEL_SPACE,
+    Piece,
+    SheetPerson,
+    SheetValue,
+    WideSheet,
+)
+from piily.synth.write import Rejected
 from piily.types import Span
 
 USAGE = {"input_tokens": 100, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 9000, "output_tokens": 40}
@@ -96,3 +103,71 @@ def test_the_kind_call_that_fails_twice_gives_the_tokens_of_all_calls(monkeypatc
     with pytest.raises(w.NotPlaced, match="kinds not placed") as problem:
         w.annotate(None, SHEET, text, [span_of(text, "Anna Keller", "PERSON_NAME")])
     assert problem.value.usage["calls"] == 4 and problem.value.usage["output_tokens"] == 160
+
+
+# ---- final step, item 3: the unusable answers of the annotator on the row of wide_write.generate (package writer) ----
+
+def test_the_most_tokens_of_an_annotator_call_are_the_most_tokens_of_a_writer_call():
+    """The larger limit of a retry stays under the number over which the SDK refuses a call without streaming. wide_write holds that number
+    for the writer call; wide_annotate cannot import it (wide_write imports wide_annotate)."""
+    assert w.MOST_TOKENS == wide_write.WRITE_TOKENS_MOST == 21333
+
+
+WRITTEN = ("Can you check this for me? Ginevra Bellandi was asked to send a copy of her papers to the office in Leeds by 20/03/2026.\n"
+           "The clerk wrote a note on the slip. She has asthma and paid 40 pounds.")
+FIND = {"candidates": [{"number": 1, "class": "AMOUNT"}], "spans": [
+    {"class": "LOCATION", "quote": "Leeds", "context": "office in Leeds by"}, {"class": "HEALTH", "quote": "asthma", "context": "She has asthma and"}]}
+UNPLACED = {"candidates": [{"number": 1, "class": "AMOUNT"}], "spans": [{"class": "HEALTH", "quote": "asthma", "context": "she had asthma"}]}
+
+
+def generated(monkeypatch, find_answers: list[dict | Rejected | None]) -> dict:
+    """The row of wide_write.generate for one sheet: the writer gives WRITTEN, the reviewers report nothing, the find steps give
+    `find_answers` in turn (an exception is raised in place of an answer), and the kind call types the two spans of FIND."""
+    entity = taxonomy.ENTITY["person_full_name"]
+    name = SheetValue("V1", "person_full_name", entity.name, "Ginevra Bellandi", [Piece(0, 16, entity.label_class, "person_full_name")], entity.match, "test", person=0)
+    made = WideSheet("j1", "en", "GB", "assistant_summarise_document", "claude-haiku-5-5", 40, "2026-03-14", "a request",
+                     [SheetPerson("Ginevra", "Bellandi", "F", "1984-05-02", "the patient")], [name], date_style="DD/MM/YYYY", key_language="en")
+    wide_write.check_sheet(made)
+    answers = list(find_answers)
+
+    def ask(client, prompt, schema, effort, max_tokens):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):  # a refusal: write.finished_answer raises inside ask
+            raise answer
+        return answer, dict(USAGE)
+
+    kinds = {"kinds": [{"number": 1, "type": "city"}, {"number": 2, "type": "diagnosis_or_condition"}]}
+    monkeypatch.setattr(wide_write, "call", lambda client, model, system, prompt, schema, max_tokens: (
+        {"text": WRITTEN} if schema is wide_write.TEXT_SCHEMA else {"unlabelled": [], "name_in_thing": []}, dict(USAGE)))
+    monkeypatch.setattr(w, "ask", ask)
+    monkeypatch.setattr(wide_kind_model, "ask", lambda client, prompt, max_tokens: (kinds, dict(USAGE)))
+    return wide_write.generate(None, made, "wide_joint", seed=1)
+
+
+def test_generate_logs_the_unusable_first_find_answer_on_the_row_of_an_accepted_document(monkeypatch):
+    """Pilot 5b: 20 of 1,184 passes needed the second find answer; the row did not say why the first was not usable."""
+    row = generated(monkeypatch, [UNPLACED, FIND, {"wrong": [], "missed": []}])
+    assert (row["status"], row["reason"]) == ("accepted", None)
+    assert row["annotator_unusable"] == [{"step": "find", "stop_reason": "end_turn", "problems": ["HEALTH quote 'asthma' in context 'she had asthma'"]}]
+    row = generated(monkeypatch, [FIND, {"wrong": [], "missed": []}])
+    assert row["status"] == "accepted" and row["annotator_unusable"] == []
+
+
+def test_generate_rejects_a_document_after_two_find_answers_at_the_token_limit_and_logs_both(monkeypatch):
+    """Lead decision E1: a document without a usable annotator answer is rejected, never accepted with missing spans."""
+    row = generated(monkeypatch, [None, None])
+    assert (row["status"], row["reason"]) == ("rejected", "annotation not placed: the answer stopped at the token limit")
+    cut = {"step": "find", "stop_reason": "max_tokens", "problems": [w.CUT_OFF]}
+    assert row["annotator_unusable"] == [cut, cut] and row["usage"][-1]["calls"] == 2
+
+
+def test_generate_logs_the_unusable_answers_of_a_document_that_a_refusal_rejects(monkeypatch):
+    """Fix round 1 of the final step, item 3: the row of a document that a refusal rejected had no entry for the answers before the
+    refusal and no usage line of the annotator pass, so the share of unusable first answers from the rows was a lower bound."""
+    row = generated(monkeypatch, [None, Rejected("stop_reason refusal")])
+    assert (row["status"], row["reason"]) == ("rejected", "stop_reason refusal")
+    assert row["annotator_unusable"] == [{"step": "find", "stop_reason": "max_tokens", "problems": [w.CUT_OFF]}]
+    row = generated(monkeypatch, [UNPLACED, FIND, Rejected("stop_reason refusal")])
+    assert (row["status"], row["reason"]) == ("rejected", "stop_reason refusal")
+    assert row["annotator_unusable"] == [{"step": "find", "stop_reason": "end_turn", "problems": ["HEALTH quote 'asthma' in context 'she had asthma'"]}]
+    assert row["usage"][-1] == {"step": "annotate", "model": w.MODEL, **{key: 2 * count for key, count in USAGE.items()}, "calls": 2}

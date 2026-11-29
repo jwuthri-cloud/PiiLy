@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from piily.synth import date_shapes, taxonomy, train_sheets
+from piily.synth import date_shapes, taxonomy, train_sheets, write
 from piily.synth import wide_annotate as w
 from piily.synth.wide_types import LABEL_SPACE, SheetPerson, SheetValue, WideSheet, write_sheets
 from piily.synth.write import Rejected
@@ -196,17 +196,25 @@ def test_no_lookalike_of_a_place_type_speaks_against_the_location_definition():
 
 
 def test_the_prompt_shows_an_example_with_its_cue():
-    """The example was cut at its last ': ', so 'dependants: [2]' stood as '[2]' and 'casier judiciaire : [néant]' as '[néant]'."""
+    """The example was cut at its last ': ', so 'dependants: [2]' stood as '[2]' and 'casier judiciaire : [néant]' as '[néant]'. Batch 5 (item
+    M5): the example of the taxonomy is '[casier judiciaire] : néant' now, the term alone; the prompt still shows it whole."""
     assert "Sex: [F]; " in w.SYSTEM and "dependants: [2]; " in w.SYSTEM
-    assert "[casier judiciaire : néant]; " in w.SYSTEM and "; [néant]; " not in w.SYSTEM
+    assert "; [casier judiciaire] : néant; " in w.SYSTEM and "; [néant]; " not in w.SYSTEM and "; néant; " not in w.SYSTEM
 
 
 def test_a_field_that_denies_a_record_has_one_rule_in_the_taxonomy_and_in_the_prompt():
+    """Batch 5 (item M5, lead decision D3): a field of the criminal record is no longer one span from the field name to the empty word. The
+    span is the term alone, in rule (2) of the sensitive classes, in the example of the entity type and in the rule on denied facts."""
     sensitive = w.paragraph("Sensitive classes.")
-    assert "the status phrase runs from the term in the field name to that word, as one span (casier judiciaire : néant; Vorstrafen: keine" in sensitive
+    assert "the status phrase runs from the term in the field name to that word, as one span (Allergies: none)" in sensitive
+    assert ("A criminal record is the exception, stated or denied: the span is the record or offence term alone, and the negation, the verb and the empty "
+            "word stay outside (no convictions: the span is convictions; casier judiciaire : néant: the span is casier judiciaire; Vorstrafen: keine: the span "
+            "is Vorstrafen).") in sensitive
     assert "the span is the term, and the \"no\" and the boxes stay outside (Diabetes: [ ] yes [x] no)" in sensitive
-    assert taxonomy.spans_of("fr: [casier judiciaire : néant]") == ("casier judiciaire : néant",)
-    assert "fr: [casier judiciaire : néant]" in taxonomy.ENTITY["conviction_or_sentence"].formats
+    assert taxonomy.spans_of("fr: [casier judiciaire] : néant") == ("casier judiciaire",)
+    assert "fr: [casier judiciaire] : néant" in taxonomy.ENTITY["conviction_or_sentence"].formats
+    denied = rule("A fact that the text denies or excludes for a person.")
+    assert "[casier judiciaire] : néant" in denied and "[Vorstrafen]: keine" in denied and "[casier judiciaire : néant]" not in w.SYSTEM
 
 
 @pytest.mark.parametrize("language_case", [
@@ -640,7 +648,7 @@ def test_the_class_texts_and_the_rules_say_the_same_about_a_health_field_whose_v
     assert "a bare yes or no is never a span: the span is the condition, substance or status word (Diabetes: yes -> the span is Diabetes)" in taxonomy.HEALTH_COMMON
     assert ("A field whose value is only a word for an empty record (none, keine, aucun, ninguno, nessuno, nenhum) is one span from the field name to that word, with "
             "the class of the field (Allergies: none; Medication: none)") in taxonomy.HEALTH_COMMON
-    assert "(casier judiciaire : néant; Vorstrafen: keine; Allergies: none)" in sensitive and "is one span as in (2) (Medication: none)" in sensitive
+    assert "as one span (Allergies: none); where the word stands alone" in sensitive and "is one span as in (2) (Medication: none)" in sensitive
     assert "[Allergies: none]" in denied and "[Medication: none]" in denied and "[Diabetes]: yes" in denied
     assert "A bare yes or no is never a span: the term of the field is the span" in rule("HEALTH: more kinds of fact")  # the yes and no rule stays
     # fix round: a family-history field with a none is the denied history of the family as a group (batch c): no span, in the class text too
@@ -649,8 +657,12 @@ def test_the_class_texts_and_the_rules_say_the_same_about_a_health_field_whose_v
     for other_cut in ("[Allergies]: none", "Allergies: [none]", "[Medication]: none", "Medication: [none]", "[Implants]: None"):
         assert other_cut not in w.SYSTEM
     whole = [case for text in w.SHARPENED_RULES for case in re.findall(r"\[[^\[\]]+\]", text) if EMPTY_RECORD_FIELD.match(case)]
-    assert len(whole) == 13 and "[Implants: None]" in whole and "[Eintragungen: keine]" in whole  # each case of the rules is the whole field
-    assert not any(OTHER_CUT.search(text) for text in w.SHARPENED_RULES)
+    # each health case of the rules is the whole field; batch 5 (item M5) took the 4 fields of a criminal record out of the 13 cases
+    assert len(whole) == 9 and "[Implants: None]" in whole and "[Allergies: none]" in whole and not any(RECORD_WORD.search(case) for case in whole)
+    # the other cut stands only in the 7 fields of a criminal record, where the term alone is the span (the one end rule of batch 5)
+    other_cuts = [case for text in w.SHARPENED_RULES for case in re.findall(rf"\[[^\[\]]+\] ?: ?{EMPTY_WORD}\b", text, re.IGNORECASE)]
+    assert len(other_cuts) == 7 and all(RECORD_WORD.search(case) for case in other_cuts) and "[Vorstrafen]: keine" in other_cuts
+    assert sum(len(OTHER_CUT.findall(text)) for text in w.SHARPENED_RULES) == 7  # no other form of the other cut ("Allergies: [none]")
     for entity_type in taxonomy.ENTITY_TYPES:  # no example of an annotated class shows the other cut
         if entity_type.label_class in w.ANNOTATED:
             for form in entity_type.formats:
@@ -671,8 +683,9 @@ def test_the_class_texts_hold_the_decisions_of_the_batch_of_wave_3():
     occupation = taxonomy.CLASS["OCCUPATION"].definition  # batch (h)
     assert "in a field (Beruf: Elektriker), also the field of a staff member that gives no name (Worker: Social worker)" in occupation
     assert "in a signature line, under a name or alone" in occupation and "in a signature line under a name" not in occupation
-    assert ("A conviction that the text denies with a verb: the span is the term, and the negation and the verb stay outside (n'a jamais été condamné: the span is "
-            "condamné).") in taxonomy.CLASS["CRIMINAL_RECORD"].definition  # batch (d)
+    # batch (d); batch 5 (item M5) made it one end rule for every record statement, and the denied conviction is its first case
+    assert ("One end rule for every record statement, stated or denied: the span is the record or offence term with its own adjectives, and the negation, the "
+            "verb, the time words (previos, anteriores) and a field name that is not the term stay outside (n'a jamais été [condamné];") in taxonomy.CLASS["CRIMINAL_RECORD"].definition
     reference = taxonomy.CLASS["REFERENCE_NUMBER"].definition  # lead decision B12
     assert "the reference of a bank message (field ':20:' of a SWIFT message; MsgId, PmtInfId and EndToEndId of an ISO 20022 file)" in reference
     assert "REFERENCE_NUMBER" not in w.ANNOTATED  # a closed class: code labels it from the sheet, so the find prompt needs no rule for it
@@ -686,6 +699,266 @@ def test_the_rules_that_the_lead_confirmed_at_gate_g2_stand_as_they_were():
     assert w.HEALTH_RECALL_CALLS == 2 and (w.MIN_STEM_WORD, w.CUT_LETTERS, w.NEW_LETTERS) == (6, 2, 4)
     assert ("A ticked \"no\", or a \"no\" as the value of the field, denies the fact for the person: the term is a span like every denied fact, and the \"no\" and the "
             "boxes stay outside") in rule("A fact that a form states with a ticked box")  # the sentences of the other two confirmed rules stand in V2_RULES
+
+
+# The rule batch of pilot 5 (batch 5, lead decisions D3 and D4 of 2026-11-28; items M4, M5, M6): rule start -> the new sentence, then its cases.
+BATCH_5 = {
+    "A fact that the text denies or excludes for a person.": [
+        # M5: three rules gave three ends for one case (agreement 0.792 on 72 and 72 spans; 17 of the 30 one-run spans are a denied record)
+        ("A statement about the criminal record of a person has one end rule, whether the text states the record or denies it: the span is the record or offence "
+         "term with its own adjectives, and the negation, the verb, a word of time (prior, previous, antérieur, previos, anteriores, bisher, pregresse) and a "
+         "field name that is not the term stay outside", []),
+        ("A status of no record keeps its span, and the span is the term alone",
+         ["no [convictions]", "has no prior [criminal record]", "aucune [condamnation]", "absence d'[antécédents judiciaires]", "sin [antecedentes penales]",
+          "no tiene [antecedentes penales] previos", "no constan [condenas] anteriores", "ausencia de [antecedentes]", "keine [Vorstrafen]", "nessun [precedente penale]",
+          "sem [antecedentes criminais]"]),
+        ("A field follows the same rule. Where its value holds a term, that term is the span and the field name stays outside",
+         ["State court search: no [record] found", "Antécédents judiciaires : aucune [condamnation]", "Strafregister: keine [Eintragungen]"]),
+        ("Where its value is only a word that says that the record is empty (none, keine, néant, aucun, nessuno, ninguno, nenhum), the term in the field name is "
+         "the span and that word stays outside",
+         ["[Criminal record]: none", "[casier judiciaire] : néant", "[Antecedentes penales]: ninguno", "[Vorstrafen]: keine", "[Eintragungen]: keine",
+          "[Precedenti penali]: nessuno", "[Antecedentes criminais]: nenhum"]),
+        ("In a field of another class whose value is only such a word, the span runs from the term in the field name to that word", ["[Allergies: none]"]),
+    ],
+    "CRIMINAL_RECORD is more than a conviction.": [
+        # M5: 'trois ans d'emprisonnement' with and without ', dont dix-huit mois assortis d'un sursis probatoire' (2 pairs of the gate)
+        ("A sentence is one span with all its parts where they stand together, not its first part alone: the kind and the length of the penalty and the part of "
+         "it that is suspended",
+         ["[three years' imprisonment, 18 months of it suspended]", "une peine de [deux ans d'emprisonnement, dont un an assorti d'un sursis probatoire]",
+          "[dos años de prisión, con suspensión de la ejecución de la pena]", "[zwei Jahre Freiheitsstrafe, davon ein Jahr auf Bewährung]",
+          "[tre anni di reclusione, di cui uno con pena sospesa]", "[três anos de prisão, dos quais um com pena suspensa]"]),
+        # M5: 7 measure terms that one run only found (a proposed 'sursis probatoire', 'contrôle judiciaire' and 'détention provisoire' named in passing)
+        ("A measure is a span also where a court, a prosecutor or a report only proposes it or asks for it for the person, and where the text names it in passing",
+         ["the report recommends a [community order]", "le parquet requiert un [sursis probatoire]", "pendant son [contrôle judiciaire]",
+          "se propone la [prohibición de aproximarse a la víctima]", "die Staatsanwaltschaft beantragt ein [Fahrverbot]", "il PM chiede gli [arresti domiciliari]",
+          "propõe-se a [proibição de conduzir veículos]"]),
+    ],
+    "OCCUPATION.": [
+        # M6: 5 known misses in 100 blind documents (87% labelled): a title alone in a closing signature block, a second mention under the name, a witness field
+        ("The closing signature block of a letter or a report is such a place, under the name or alone, also where the same title has a span higher up in the text, "
+         "and the whole title is the span",
+         ["Yours sincerely, / [Consultant Physician]", "Hélène Garnier / [Éducatrice spécialisée]", "Marta Lozano Vera / [Técnica de inserción laboral]",
+          "Mit freundlichen Grüßen / Jörg Albers / [Bewährungshelfer]", "Distinti saluti / [Assistente sociale]", "Atenciosamente, / [Técnica superior de reinserção social]"]),
+        ("A field that describes a person by the job is such a field too, and the employer after the title stays outside",
+         ["Witness 2: [manager] of the shop next door", "Témoin 1 : [serveuse] au café d'en face", "Testigo 2: [encargado] del bar vecino",
+          "Zeuge 1: [Verkäuferin] im Kiosk nebenan", "Testimone 2: [barista] del locale accanto", "Testemunha 1: [gerente] da loja ao lado"]),
+        # M6: 'der [Generalanwalt] X' had a span, 'die Rechtsanwältin X' and 'instrumentista X' had none: one rule
+        ("A job noun written in full right before the name of the person is the job of that person and is a span, like the job after the name",
+         ["[nurse] Jane Hall", "l'[avocate] Claire Morel", "la [enfermera] Lucía Ramos", "der [Generalanwalt] Jonas Brandt", "l'[infermiere] Paolo Riva",
+          "[instrumentista] Rui Calado"]),
+        ("A short title or a form of address before a name is none (Dr., Prof., Me, Ing., Avv., Herr, Mme, Sr.)", []),
+    ],
+    "HEALTH in a text about one patient.": [
+        # M6: 13 known misses of MEDICAL_PROCEDURE in 100 blind documents (77% labelled): 'hemograma', 'función hepática', 'Controllo pressorio', 'Stents'
+        ("A test, an examination or a check of the patient that a sentence names without a value is a span, the name of the test alone, where the text says that "
+         "it was done, is ordered or is planned",
+         ["the [full blood count] and the [liver function tests] are in the attached report", "un [bilan rénal] de contrôle est prévu",
+          "se solicitó [hemograma] y [perfil hepático]", "[Kontroll-EKG] in drei Monaten", "[controllo pressorio] fra quattro settimane",
+          "recomenda-se [avaliação neuropsicológica]"]),
+        ("A line that says only that the test is normal stays without a span, and a visit or a check-up without the name of a test too", []),
+        ("A later, shorter mention of a procedure, a device or a test of the patient is a span like the first",
+         ["[pacemaker implantation] ... the [pacemaker] was checked", "[prothèse totale de hanche] ... la [prothèse] est en place",
+          "[marcapasos bicameral] ... el [marcapasos] funciona bien", "[Stentimplantation] ... Lage des [Stents] regelrecht", "[protesi d'anca] ... la [protesi] è stabile",
+          "[cateterismo cardíaco] ... após o [cateterismo]"]),
+    ],
+    "Names of places and organisations are easy to miss": [
+        # M4: 'born and raised in regional New South Wales' (wide_pilot5-en-004274); the kind code reads the cue (wide_kinds.birth_place_cue)
+        ("A place after a birth cue is a span like every other place, the name alone",
+         ["born and raised in regional [Queensland]", "née et élevée à [Roubaix]", "nació y creció en la provincia de [Mendoza]", "geboren und aufgewachsen in [Kassel]",
+          "nato e cresciuto a [Bari]", "nasceu e cresceu em [Joinville]"]),
+    ],
+}
+
+
+@pytest.mark.parametrize("start, sentence, cases", [(start, sentence, cases) for start, parts in BATCH_5.items() for sentence, cases in parts])
+def test_the_prompt_holds_each_rule_of_batch_5_once_with_its_cases(start, sentence, cases):
+    text = rule(start)
+    assert sentence in text and f"- {text}\n" in w.SYSTEM
+    assert w.SYSTEM.count(sentence) == 1
+    place = text.index(sentence)
+    for case in cases:
+        assert case in text[place:], case
+
+
+# The examples of a record statement that the find prompt showed with another end before batch 5 (rules (b) and (c) of the lead ruling).
+OTHER_ENDS_OF_A_RECORD = ("[no convictions]", "[sin antecedentes penales]", "[keine Vorstrafen]", "[nessun precedente penale]", "[Eintragungen: keine]",
+                          "[Vorstrafen: keine]", "[casier judiciaire : néant]", "[Antecedentes penales: ninguno]")
+# A span case that starts with a negation word, holds a field with its value, or ends with a time word of a record statement.
+NOT_THE_RECORD_TERM = re.compile(
+    r"^(?:no|not|never|sin|ningun[oa]?|keine?|nie|aucune?|sans|nessun[oa]?|senza|sem|nenhum[a]?|nunca|absence|ausencia|ausência)\b|: ?\S"
+    r"|\b(?:prior|previous|previos|previas|anteriores|antérieure?s?|bisher|precedenti|pregress[ei])$", re.IGNORECASE)
+RECORD_WORD = re.compile(r"convict|record|condamn|casier|antécédent|antecedente|condena|vorstraf|eintrag|precedent|condann|verurteil", re.IGNORECASE)
+
+
+def test_no_rule_shows_a_record_statement_with_another_end():
+    """Batch 5, item M5 (lead decision D3). Before: 'A record status that has no term of its own is one span with its negation' and 'the span
+    runs from the term in the field name to that word' for a criminal record, beside 'the negation and the verb stay outside'."""
+    rules = " ".join(w.SHARPENED_RULES)
+    for case in OTHER_ENDS_OF_A_RECORD:
+        assert case not in rules, case
+    assert "A record status that has no term of its own is one span with its negation" not in rules
+    assert "Where the value of a field says that a record is empty" not in rules
+    record_cases = [case for case in re.findall(r"\[([^\[\]]+)\]", rules) if RECORD_WORD.search(case)]
+    assert len(record_cases) == 27 and not [case for case in record_cases if NOT_THE_RECORD_TERM.search(case)]
+    # the rule on denied facts keeps its two sentences on a conviction (RULES_2), and they stand after the one end rule
+    denied = rule("A fact that the text denies or excludes for a person.")
+    assert denied.index("has one end rule") < denied.index("A conviction or a charge that the text denies with a verb") < denied.index("A status of no record")
+
+
+def test_the_new_health_and_job_cases_do_not_undo_a_no_span_case_of_the_same_rule():
+    """Batch 5, item M6: the risk that the lead names is over-labelling. The no-span cases beside the new span cases stay."""
+    health, job = rule("HEALTH in a text about one patient."), rule("OCCUPATION.")
+    assert "A line that says only that an organ or a result is normal has no span: Abdomen blando y depresible; Hemograma sin alteraciones; Spirometrie unauffällig." in health
+    assert "A word for a medical paper or a visit without its content states no fact: portare i referti; l'ordonnance; der Arztbrief; a check-up next week." in health
+    assert "as the subject or the object of a sentence it stands in place of the person and has no label (une infirmière de [41 ans] a appelé)" in job
+    assert "is a role noun: no label." in job and job.index("A job noun written in full right before the name") < job.index("A word for the part that a person has")
+    assert "check FBC" not in w.SYSTEM  # an instruction to another physician is not shown as a span case: the lead read it as a weak miss
+
+
+# The fix rounds of batch 5: the points that the reviewers found open between two sentences of the prompt. Rule start -> the text that settles it.
+BATCH_5_FIXES = [
+    # M4: in batch 5 the French and the Italian case had no cue of code (the kind call of the model typed them), so the rule says nothing about
+    # code. Since the final step (item 1) code has a cue for all six cases
+    ("Names of places and organisations are easy to miss",
+     "A place after a birth cue is a span like every other place, the name alone: born and raised in regional [Queensland]; née et élevée à [Roubaix];"),
+    # M5: 'Permis de conduire : suspendu 6 mois' fitted 'the field name stays outside' and 'one span from the term to its value'
+    ("A fact that the text denies or excludes for a person.",
+     "[Antecedentes criminais]: nenhum. The one exception to the end rule is a field of licence points or of a driving ban with a count or a length as its "
+     "value: it is one span from the field name to its value, as the rule on CRIMINAL_RECORD shows. In a field of another class"),
+    ("CRIMINAL_RECORD is more than a conviction.",
+     "[Permis de conduire : suspendu 6 mois]. Such a field is the one exception to the end rule of a record statement, where a field name stays outside: the "
+     "measure and its count or its length stand on the two sides of the colon. The stated status"),
+    # M6: 'la doctora X', 'il professor X' and 'Maître X' were a job noun in full (span) and a title before a name (none). Round 2: the titles in full
+    # are a closed list of three, so that 'l'avvocato X' and 'el ingeniero X' fit one sentence only (Avv. and Ing. are in the list of short titles)
+    ("OCCUPATION.",
+     "is none (Dr., Prof., Me, Ing., Avv., Herr, Mme, Sr.), and three titles written in full are none too, in the forms of every language: Doctor, Professor "
+     "and Maître (Doctor Amy Reid; le docteur Lefèvre; la doctora Elena Vidal; Professor Lang; il professor Carlo Neri; a doutora Rita Faria; Maître Dupont). "
+     "Every other job noun in full before a name is a span, also where its short form is a title: l'[avvocato] Dario Conti; el [ingeniero] Luis Pérez; die "
+     "[Rechtsanwältin] Karin Vogt. A word for the part"),
+    # M6: an order to the staff was 'a test that is ordered' (span) and 'an instruction' (rule (1) of the sensitive classes: no label). Round 2: the
+    # French case had the form of a plan ('glycémie à recontrôler à 22 h'); a request has a word of address, a plan line has none and keeps its span.
+    # Final step, item 8: the sentence on the specialty of a visit (P3) and the scope of the request rule (P4) stand inside this text
+    ("HEALTH in a text about one patient.",
+     "and a visit or a check-up without the name of a test too. The specialty that a visit names is a span: Consulta de acompanhamento em [pediatria]. "
+     "A request that the text addresses to the staff (please, bitte, merci de) is an instruction and "
+     "has no span: please repeat the U&E tomorrow; bitte Blutdruck alle 4 Stunden kontrollieren; merci de recontrôler la glycémie à 22 h. This holds for a "
+     "test or a check only: a drug, a device and a procedure that was done keep their span in a request. A plan line of a note "
+     "or a letter that names the test is no request: the test is planned and is a span (Plan: repeat [FBC] in one week; Procedere: [Langzeit-EKG] ambulant; "
+     "Plan: [ecografía abdominal] en un mes). A later, shorter mention"),
+    # M5, round 2: 'Background check: no records found' fitted the field with a term in its value (span) and the bare no hit of a screening (none)
+    ("A fact that the text denies or excludes for a person.",
+     "Strafregister: keine [Eintragungen]. A bare no hit of a screening holds no record term and has no span, as the rule on CRIMINAL_RECORD says "
+     "(Sanctions screening: no hit). Where its value is only a word"),
+]
+
+
+@pytest.mark.parametrize("start, text", BATCH_5_FIXES)
+def test_the_fix_round_of_batch_5_settles_each_point_that_two_sentences_of_the_prompt_left_open(start, text):
+    assert text in rule(start) and w.SYSTEM.count(text) == 1
+
+
+def test_only_a_test_loses_the_span_of_a_later_mention_on_a_line_that_says_that_it_is_normal():
+    """Batch 5, item M6, fix round 2. Fix round 1 wrote 'except on a line that says only that it is normal' before the six span cases of a later mention,
+    and four of them are a line that says that a device is right ('Lage des [Stents] regelrecht'; 'Stents' is the lead's example of the second short
+    mention). The exception is now a sentence of its own, on a test only, after the six cases."""
+    health = rule("HEALTH in a text about one patient.")
+    assert "except on a line that says only that it is normal" not in w.SYSTEM
+    sentence = ("A later, shorter mention of a procedure, a device or a test of the patient is a span like the first, also on a line that says that the device "
+                "sits right or works: ")
+    exception = "Only a test on a line that says only that the test is normal stays without a span there: se solicitó [hemograma] ... Hemograma sin alteraciones. "
+    assert w.SYSTEM.count(sentence) == 1 and w.SYSTEM.count(exception) == 1
+    later = health[health.index(sentence) + len(sentence):health.index(exception)].rstrip(". ").split("; ")
+    assert len(later) == 6 and all(re.fullmatch(r"\[[^\[\]]+\] \.\.\. [^\[\]]*\[[^\[\]]+\][^\[\]]*", case) for case in later)
+    assert "[Stentimplantation] ... Lage des [Stents] regelrecht" in later and "[marcapasos bicameral] ... el [marcapasos] funciona bien" in later
+    # no span case of a later mention is a line of the no-span list of the same rule, or uses its word for normal
+    listed = "A line that says only that an organ or a result is normal has no span: "
+    normal = health[health.index(listed) + len(listed):].split(". ")[0].split("; ")
+    assert normal == ["Abdomen blando y depresible", "Hemograma sin alteraciones", "Spirometrie unauffällig"]
+    for case in later:
+        line = case.split(" ... ")[1].replace("[", "").replace("]", "")
+        assert not [word for word in ("sin alteraciones", "unauffällig", "blando y depresible", "normal") if word in line.lower()], case
+    # the one later mention without a span is a line of that list, and its first mention is a span case of the sentence on a test without a value
+    assert exception.split(" ... ")[1].rstrip(". ") in normal and "se solicitó [hemograma] y [perfil hepático]" in health
+
+
+def test_the_rule_on_places_does_not_say_that_code_types_every_birth_place_case():
+    assert "code gives it the class of a place of birth" not in w.SYSTEM
+
+
+# The ONE small text step of the final step (item 8, lead decision E3 of 2026-11-28; points P1 to P4 of the lead file): rule start -> the new
+# sentence, then its cases. No gate has measured these sentences when the step ends: the paired gate on the 300 pilot-5 documents does.
+FINAL_STEP = {
+    "OCCUPATION.": [
+        # P1: 'Advocate General' had a span at 16 of 51 places of pilot 5b, and in capitals before a name at 7 of 25
+        ("The same holds in a heading in capitals, where a form of address can stand between the job noun and the name",
+         ["OPINION OF [ADVOCATE GENERAL] BELL", "CONCLUSIONS DE L'[AVOCAT GÉNÉRAL] M. VINCENT", "SCHLUSSANTRÄGE DES [GENERALANWALTS] KAISER",
+          "CONCLUSIONES DE LA [ABOGADA GENERAL] SRA. RUIZ", "CONCLUSIONI DELL'[AVVOCATO GENERALE] RIVA", "CONCLUSÕES DO [ADVOGADO-GERAL] SOUSA"]),
+        # P2: a closing title line alone had a span at 8 of 29 places with an article and at 11 of 14 without (one reader); the 6 cases of batch 5 had none
+        ("A title with an article is a span there too, and the article stays outside",
+         ["Die [Gerichtsschreiberin]", "O [Juiz de Direito]", "L'[Ufficiale di polizia giudiziaria]", "Pela Primeira Outorgante, a [gerente]"]),
+        ("A role noun alone in a closing line has no label either: Il dichiarante; La locataire; Le vendeur; Die Vorsitzende", []),
+    ],
+    "HEALTH in a text about one patient.": [
+        # P3: 4 of the 9 MEDICAL_PROCEDURE misses of the blind read of pilot 5b are group words; 'Control renal' and 'pediatria' fitted two sentences
+        ("A group word for tests is a test name too",
+         ["se aplicaron [pruebas psicométricas]", "[Estudios de sangre] pendientes", "confirmed on [serology]", "somministrazione di [test standardizzati di personalità]"]),
+        ("A word for a control stays outside the span", ["Kontrolle der [Nierenwerte]", "contrôle de la [glycémie]"]),
+        ("Only a control word that is one word with the test, or has just an adjective after it, stays inside",
+         ["[Kontroll-EKG]", "[controllo pressorio]", "[Control renal]"]),
+        ("The specialty that a visit names is a span", ["Consulta de acompanhamento em [pediatria]"]),
+        # P4: the request rule said 'has no span' with no limit to tests ('Please continue the oral antibiotic for five more days')
+        ("This holds for a test or a check only: a drug, a device and a procedure that was done keep their span in a request", []),
+    ],
+}
+
+
+@pytest.mark.parametrize("start, sentence, cases", [(start, sentence, cases) for start, parts in FINAL_STEP.items() for sentence, cases in parts])
+def test_the_prompt_holds_each_sentence_of_the_text_step_of_the_final_step_once_with_its_cases(start, sentence, cases):
+    text = rule(start)
+    assert sentence in text and w.SYSTEM.count(sentence) == 1
+    place = text.index(sentence)
+    for case in cases:
+        assert case in text[place:], case
+
+
+# Where each new sentence stands: rule start -> (the words right before it, the first words of the sentence, the words right after it).
+FINAL_STEP_PLACES = [
+    ("OCCUPATION.", "[instrumentista] Rui Calado. ", "The same holds in a heading in capitals", "SOUSA. A short title or a form of address before a name is none"),
+    ("OCCUPATION.", "[Técnica superior de reinserção social]. ", "A title with an article is a span there too",
+     "a [gerente]. A field that describes a person by the job is such a field too"),
+    ("OCCUPATION.", "is a role noun: no label. ", "A role noun alone in a closing line has no label either", "Le vendeur; Die Vorsitzende."),
+    ("HEALTH in a text about one patient.", "recomenda-se [avaliação neuropsicológica]. ", "A group word for tests is a test name too",
+     "[Control renal]. A line that says only that the test is normal stays without a span"),
+]
+
+
+@pytest.mark.parametrize("start, before, first_words, after", FINAL_STEP_PLACES)
+def test_each_sentence_of_the_text_step_stands_beside_the_sentence_that_it_sharpens(start, before, first_words, after):
+    text = rule(start)
+    assert before + first_words in text and after in text[text.index(first_words):]
+
+
+def test_the_text_step_of_the_final_step_changes_two_rules_and_the_recall_paragraph_only():
+    """Lead ruling for item 8: ONE small text step; no new rule for CRIMINAL_RECORD, for the modifiers of HEALTH or for the composition of a family.
+    The rules that the step does not name keep the length that they had before it (batch 5)."""
+    lengths = {text.split(".")[0]: len(text) for text in w.SHARPENED_RULES}
+    assert len(w.SHARPENED_RULES) == 21
+    assert lengths["CRIMINAL_RECORD is more than a conviction"] == 3944 and lengths["A fact that the text denies or excludes for a person"] == 3763
+    assert lengths["HEALTH: more kinds of fact about one person, in every kind of document"] == 3005
+    assert lengths["HEALTH: where a span ends, and what is none"] == 2824 and lengths["More kinds of status"] == 1124
+    added = len(rule("OCCUPATION.")) - 3946 + len(rule("HEALTH in a text about one patient.")) - 3729
+    assert 0 < added < 1700  # the step is small
+    assert rule("OCCUPATION.").endswith("has no label either: Il dichiarante; La locataire; Le vendeur; Die Vorsitzende.")  # the role nouns end the rule
+
+
+def test_the_recall_step_names_a_test_without_a_value_as_the_fourth_kind_that_is_missed_most():
+    """Final step, item 8, P3: 6 of the 9 MEDICAL_PROCEDURE misses of the blind read of pilot 5b are in documents that had the recall step, and a
+    test named without a value was none of its three kinds."""
+    recall = w.SYSTEM.split(f'the message starts with "{w.RECALL_HEAD}"')[1]
+    assert "Four kinds are missed most. (1) A finding that the text denies or excludes for the person." in recall and "Three kinds are missed most" not in w.SYSTEM
+    assert ("y [deterioro funcional laboral parcial]. (4) A test or an examination that the text names without a value, where it was done, is ordered or is "
+            "pending, as the HEALTH rule above says: [Estudios de sangre] pendientes; confirmed on [serology]. The use of tobacco, alcohol or drugs") in recall
+    assert [number for number in ("(1)", "(2)", "(3)", "(4)", "(5)") if f" {number} " in recall] == ["(1)", "(2)", "(3)", "(4)"]
 
 
 # ---- candidates -------------------------------------------------------------------------------------
@@ -1175,6 +1448,98 @@ def test_a_quote_at_two_places_of_its_context_gives_two_spans_and_another_case_i
     assert strings(text, spans) == [("LOCATION", "Puebla"), ("LOCATION", "Puebla"), ("HEALTH", "Physio à domicile")] and problems == []
 
 
+@pytest.mark.parametrize("family, quote, text", [
+    ("ORGANIZATION", "TP", "Voo / Flight TP1694 FNC-LIS"),  # wide_pilot5: the first letters of a flight number became an ORGANIZATION span
+    ("LOCATION", "Graz", "Abfahrt Grazer Hauptbahnhof 08:12"),
+    ("LOCATION", "Lyon", "ligne LYONNAISE 12"),  # the quote in another case, inside a word
+    ("ORGANIZATION", "SNCF", "billet eSNCF2 du jour"),
+])
+def test_a_name_quote_inside_a_word_or_a_number_is_not_placed(family, quote, text):
+    """Batch 5, item S4. A quote that stood once in its context was placed with no boundary test: 1 of 806 ORGANIZATION spans of the model in
+    the accepted documents of pilot 5 cut a token ('TP' in 'TP1694'). A name is a word of its own."""
+    spans, problems = w.place_quotes([{"class": family, "quote": quote, "context": text}], text)
+    assert spans == [] and len(problems) == 1 and f"{family} quote {quote!r}" in problems[0]
+
+
+def test_a_name_quote_between_word_boundaries_is_placed_and_the_other_families_keep_a_quote_inside_a_token():
+    text = "Voo TP1694 FNC-LIS, operado pela TP. Passageira 75F, 46-jährig, site=lyon."
+    entries = [{"class": "ORGANIZATION", "quote": "TP", "context": "Voo TP1694 FNC-LIS, operado pela TP."},  # twice in its context, once as a word
+               {"class": "LOCATION", "quote": "FNC", "context": "TP1694 FNC-LIS"},  # a hyphen is a boundary
+               {"class": "LOCATION", "quote": "Lyon", "context": "site=lyon."},  # another case, between boundaries
+               {"class": "GENDER", "quote": "F", "context": "Passageira 75F"},  # right spans of pilot 5 that cut a token: the rule is for names only
+               {"class": "AGE", "quote": "46", "context": "46-jährig"}]
+    spans, problems = w.place_quotes(entries, text)
+    assert problems == []
+    assert [(span.label, text[span.start:span.end], span.start) for span in spans] == [
+        ("ORGANIZATION", "TP", text.index("TP.")), ("LOCATION", "FNC", text.index("FNC")), ("LOCATION", "lyon", text.index("lyon")),
+        ("GENDER", "F", text.index("75F") + 2), ("AGE", "46", text.index("46"))]
+
+
+def test_an_answer_with_a_name_quote_inside_a_flight_number_is_asked_again_and_then_rejected(monkeypatch):
+    text = "Voo / Flight TP1694 FNC-LIS"
+    answer = {"candidates": [], "spans": [{"class": "ORGANIZATION", "quote": "TP", "context": "Flight TP1694 FNC-LIS"}]}
+    prompts = []
+
+    def ask(client, prompt, schema, effort, max_tokens):
+        prompts.append(prompt)
+        return answer, {"input_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 1}
+
+    monkeypatch.setattr(w, "ask", ask)
+    with pytest.raises(w.NotPlaced, match="ORGANIZATION quote 'TP'"):
+        w.first_step(None, "head", text, [], [])
+    assert len(prompts) == 2 and "An earlier answer was not usable: ORGANIZATION quote 'TP'" in prompts[1]
+
+
+FLIGHT = "Voo / Flight TP1694 FNC-LIS\nOperado por TAP Air Portugal.\n"
+
+
+@pytest.mark.parametrize("family, quote, context", [
+    ("ORGANIZATION", "TP", "Flight TP"),  # the context ends at the quote: the next character of the text is "1"
+    ("ORGANIZATION", "TP", "TP"),  # the context is the quote
+    ("ORGANIZATION", "TP", "TP16"),  # the context ends inside the token
+    ("ORGANIZATION", "AP", "AP Air Portugal"),  # the context starts at the quote: the character before it in the text is "T"
+    ("LOCATION", "Port", "por TAP Air Port"),  # the quote in "Portugal"
+])
+def test_a_name_quote_at_the_end_of_its_context_is_tested_against_the_characters_of_the_text(family, quote, context):
+    """Batch 5, item S4, fix round 1. The boundary test ran inside the context string, so the first and the last character of the context counted as
+    a boundary: a second answer with a shorter context ('Flight TP') placed the quote inside 'TP1694'."""
+    spans, problems = w.place_quotes([{"class": family, "quote": quote, "context": context}], FLIGHT)
+    assert spans == [] and len(problems) == 1 and f"{family} quote {quote!r}" in problems[0]
+
+
+def test_a_name_quote_at_the_end_of_its_context_is_placed_where_the_text_has_a_boundary_there():
+    entries = [{"class": "ORGANIZATION", "quote": "TAP", "context": "por TAP"},  # the context ends at the quote, and a space follows in the text
+               {"class": "ORGANIZATION", "quote": "TAP Air Portugal", "context": "TAP Air Portugal"},  # the context is the quote
+               {"class": "LOCATION", "quote": "LIS", "context": "LIS"},  # a hyphen before it and a line break after it
+               {"class": "LOCATION", "quote": "FNC", "context": "FNC"},
+               {"class": "GENDER", "quote": "F", "context": "F"}]  # another family keeps its rule: "F" of "Flight" and of "FNC" (two places of the context)
+    spans, problems = w.place_quotes(entries, FLIGHT)
+    assert problems == []
+    assert [(span.label, FLIGHT[span.start:span.end], span.start) for span in spans] == [
+        ("ORGANIZATION", "TAP", FLIGHT.index("TAP")), ("ORGANIZATION", "TAP Air Portugal", FLIGHT.index("TAP")), ("LOCATION", "LIS", FLIGHT.index("LIS")),
+        ("LOCATION", "FNC", FLIGHT.index("FNC")), ("GENDER", "F", FLIGHT.index("Flight")), ("GENDER", "F", FLIGHT.index("FNC"))]
+
+
+def test_a_name_context_that_stands_twice_in_the_text_places_the_quote_only_where_it_is_a_word_of_its_own():
+    text = "Voo TP1694 FNC-LIS, operado pela TP."
+    spans, problems = w.place_quotes([{"class": "ORGANIZATION", "quote": "TP", "context": "TP"}], text)
+    assert [(span.start, span.end) for span in spans] == [(text.index("TP."), text.index("TP.") + 2)] and problems == []
+
+
+def test_a_second_answer_with_a_shorter_context_does_not_place_a_name_quote_inside_a_flight_number(monkeypatch):
+    answers = [{"candidates": [], "spans": [{"class": "ORGANIZATION", "quote": "TP", "context": context}]} for context in ("Flight TP1694 FNC-LIS", "Flight TP")]
+    prompts = []
+
+    def ask(client, prompt, schema, effort, max_tokens):
+        prompts.append(prompt)
+        return answers[len(prompts) - 1], {"input_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 1}
+
+    monkeypatch.setattr(w, "ask", ask)
+    with pytest.raises(w.NotPlaced, match="ORGANIZATION quote 'TP' in context 'Flight TP'"):
+        w.first_step(None, "head", FLIGHT, [], [])
+    assert len(prompts) == 2
+
+
 @pytest.mark.parametrize("entry", [
     {"class": "HEALTH", "quote": "asthma", "context": "has asthma"},  # the context is not in the text
     {"class": "HEALTH", "quote": "diabetes", "context": "had diabètes"},  # the context was changed
@@ -1314,13 +1679,17 @@ def wrong(number: int, rule: str = "no person has the fact") -> dict:
 
 
 def answers(monkeypatch, *replies: dict | None) -> list[dict]:
-    """Make w.ask give these replies in turn. Return the list that collects the calls (prompt, schema, effort)."""
+    """Make w.ask give these replies in turn; a reply that is an exception is raised, as ask does for a refusal. Return the list that
+    collects the calls (prompt, schema, effort, max_tokens)."""
     calls: list[dict] = []
     queue = list(replies)
 
     def ask(client, prompt, schema, effort, max_tokens):
-        calls.append({"prompt": prompt, "schema": schema, "effort": effort})
-        return queue.pop(0), dict(USAGE)
+        calls.append({"prompt": prompt, "schema": schema, "effort": effort, "max_tokens": max_tokens})
+        reply = queue.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply, dict(USAGE)
 
     monkeypatch.setattr(w, "ask", ask)
     return calls
@@ -1353,7 +1722,7 @@ def kinds(monkeypatch, named: dict[str, str] | None = None) -> list[dict]:
 
 def test_the_first_step_returns_the_new_spans(monkeypatch):
     calls = answers(monkeypatch, GOOD)
-    spans, usage = w.first_step(None, HEAD, TEXT, GIVEN)
+    spans, usage = w.first_step(None, HEAD, TEXT, GIVEN, [])
     assert spans == FOUND and usage == {**USAGE, "calls": 1}  # no span on the given name
     assert calls[0]["schema"] is w.SCHEMA and calls[0]["effort"] == w.FIRST_EFFORT
     assert calls[0]["prompt"] == f"{HEAD}\n\nDOCUMENT\n⟦PERSON_NAME|Anna Keller⟧, nurse, paid ⟦?1|EUR 35.00⟧ on ⟦?2|22 August 2025⟧.\nShe has asthma."
@@ -1361,7 +1730,7 @@ def test_the_first_step_returns_the_new_spans(monkeypatch):
 
 def test_the_first_step_asks_once_more_with_the_reason(monkeypatch):
     calls = answers(monkeypatch, BAD, GOOD)
-    spans, usage = w.first_step(None, HEAD, TEXT, GIVEN)
+    spans, usage = w.first_step(None, HEAD, TEXT, GIVEN, [])
     assert spans == FOUND and usage["calls"] == 2 and usage["output_tokens"] == 80
     assert "An earlier answer was not usable" not in calls[0]["prompt"]
     assert "HEALTH quote 'asthma' in context 'she had asthma'; no decision for the candidates ?2" in calls[1]["prompt"]
@@ -1370,26 +1739,26 @@ def test_the_first_step_asks_once_more_with_the_reason(monkeypatch):
 def test_the_first_step_fails_after_two_answers_without_a_place(monkeypatch):
     answers(monkeypatch, BAD, BAD)
     with pytest.raises(w.NotPlaced, match="annotation not placed: HEALTH quote 'asthma'") as problem:
-        w.first_step(None, HEAD, TEXT, GIVEN)
+        w.first_step(None, HEAD, TEXT, GIVEN, [])
     assert problem.value.usage["calls"] == 2  # the tokens of both calls go to the manifest
 
 
 def test_an_answer_that_stopped_at_the_token_limit_is_asked_again(monkeypatch):
     calls = answers(monkeypatch, None, GOOD)
-    spans, usage = w.first_step(None, HEAD, TEXT, GIVEN)
+    spans, usage = w.first_step(None, HEAD, TEXT, GIVEN, [])
     assert spans == FOUND and usage["calls"] == 2
     assert f"An earlier answer was not usable: {w.CUT_OFF}. Answer again in full." in calls[1]["prompt"]
     answers(monkeypatch, None, None)
     with pytest.raises(w.NotPlaced, match="annotation not placed: the answer stopped at the token limit"):
-        w.first_step(None, HEAD, TEXT, GIVEN)
+        w.first_step(None, HEAD, TEXT, GIVEN, [])
     answers(monkeypatch, None, None)
     with pytest.raises(w.NotPlaced, match="review not placed: the answer stopped at the token limit"):
-        w.review(None, HEAD, TEXT, GIVEN, FOUND)
+        w.review(None, HEAD, TEXT, GIVEN, FOUND, [])
 
 
 def test_the_review_shows_the_first_step_spans_with_numbers_and_keeps_them_when_nothing_is_wrong(monkeypatch):
     calls = answers(monkeypatch, NO_CHANGE)
-    spans, usage = w.review(None, HEAD, TEXT, GIVEN, FOUND)
+    spans, usage = w.review(None, HEAD, TEXT, GIVEN, FOUND, [])
     assert spans == FOUND and usage == {**USAGE, "calls": 1}
     assert calls[0]["schema"] is w.REVIEW_SCHEMA and calls[0]["effort"] == w.REVIEW_EFFORT
     assert calls[0]["prompt"] == (f"{w.REVIEW_HEAD}\n{HEAD}\n\nDOCUMENT\n⟦PERSON_NAME|Anna Keller⟧, ⟦1:OCCUPATION|nurse⟧, paid ⟦2:AMOUNT|EUR 35.00⟧ on "
@@ -1401,7 +1770,7 @@ def test_the_review_drops_a_wrong_span_and_adds_a_missed_one(monkeypatch):
     given = [span_of(text, "Anna Keller", "PERSON_NAME")]
     found = [span_of(text, "works in finance", "OCCUPATION"), span_of(text, "Keller Logistik GmbH", "ORGANIZATION")]
     answers(monkeypatch, {"wrong": [wrong(1, "a verb or a cue word inside the span")], "missed": [{"class": "LOCATION", "quote": "Graz", "context": "GmbH in Graz."}]})
-    spans, _ = w.review(None, HEAD, text, given, found)
+    spans, _ = w.review(None, HEAD, text, given, found, [])
     assert strings(text, spans) == [("ORGANIZATION", "Keller Logistik GmbH"), ("LOCATION", "Graz")]
 
 
@@ -1420,19 +1789,19 @@ def test_a_span_of_the_review_wins_over_a_first_step_span_that_it_touches(monkey
     missed = [{"class": "AGE", "quote": "85", "context": "aged 85, left"}, {"class": "LOCATION", "quote": "Dublin Port", "context": "from Dublin Port."},
               {"class": "ORGANIZATION", "quote": "The traveller", "context": "The traveller, aged"}]
     answers(monkeypatch, {"wrong": [], "missed": missed})
-    spans, _ = w.review(None, HEAD, text, [span_of(text, "The traveller", "PERSON_NAME")], found)
+    spans, _ = w.review(None, HEAD, text, [span_of(text, "The traveller", "PERSON_NAME")], found, [])
     assert strings(text, spans) == [("AGE", "85"), ("LOCATION", "Dublin Port")]  # and no span on the given name
 
 
 def test_the_review_asks_once_more_for_a_number_that_no_span_has_and_then_fails(monkeypatch):
     calls = answers(monkeypatch, {"wrong": [wrong(0), wrong(9)], "missed": []}, {"wrong": [wrong(4)], "missed": []})
-    spans, usage = w.review(None, HEAD, TEXT, GIVEN, FOUND)
+    spans, usage = w.review(None, HEAD, TEXT, GIVEN, FOUND, [])
     assert spans == FOUND[:3] and usage["calls"] == 2
     assert "An earlier answer was not usable: no first-step span has the numbers 0, 9. Answer again in full." in calls[1]["prompt"]
     unplaced = {"wrong": [], "missed": [{"class": "HEALTH", "quote": "asthma", "context": "she had asthma"}]}
     answers(monkeypatch, unplaced, unplaced)
     with pytest.raises(w.NotPlaced, match="review not placed: HEALTH quote 'asthma'") as problem:
-        w.review(None, HEAD, TEXT, GIVEN, FOUND)
+        w.review(None, HEAD, TEXT, GIVEN, FOUND, [])
     assert problem.value.usage["calls"] == 2
 
 
@@ -1449,11 +1818,11 @@ def test_an_organisation_over_a_place_of_the_sheet_rejects_the_document(monkeypa
     assert f"Stadtspital {w.OPEN}LOCATION|Ittigen{w.CLOSE}" in w.SYSTEM and "report the whole name as one ORGANIZATION span" in w.SYSTEM
     answers(monkeypatch, {"candidates": [], "spans": [BODY_NAME, {"class": "LOCATION", "quote": "Bern", "context": "aus Bern, wohnhaft"}]})
     with pytest.raises(w.PlaceInName, match="place of the sheet inside the name of an organisation: Stadtspital Ittigen") as problem:
-        w.first_step(None, HEAD, BODY, PLACES)
+        w.first_step(None, HEAD, BODY, PLACES, [])
     assert isinstance(problem.value, Rejected) and problem.value.usage == {**USAGE, "calls": 1}
     answers(monkeypatch, {"wrong": [], "missed": [BODY_NAME]})
     with pytest.raises(w.PlaceInName, match="Stadtspital Ittigen") as problem:
-        w.review(None, HEAD, BODY, PLACES, [])
+        w.review(None, HEAD, BODY, PLACES, [], [])
     assert problem.value.usage["calls"] == 1
 
 
@@ -1462,7 +1831,7 @@ def test_a_span_that_only_touches_a_place_of_the_sheet_is_dropped_as_before(monk
     other_class = {"class": "LOCATION", "quote": "Stadtspital Ittigen", "context": "Stadtspital Ittigen"}  # only an ORGANIZATION shows a body
     over_a_name = {"class": "ORGANIZATION", "quote": "Frau Keller aus Bern", "context": "Aufnahme: Frau Keller aus Bern"}  # no LOCATION of the sheet inside
     answers(monkeypatch, {"candidates": [], "spans": [on_place, other_class, over_a_name]})
-    spans, _ = w.first_step(None, HEAD, BODY, [*PLACES, span_of(BODY, "Keller", "PERSON_NAME")])
+    spans, _ = w.first_step(None, HEAD, BODY, [*PLACES, span_of(BODY, "Keller", "PERSON_NAME")], [])
     assert spans == []
 
 
@@ -1559,7 +1928,7 @@ def test_the_recall_step_calls_twice_and_the_review_checks_the_union_of_the_addi
     checked = {"wrong": [wrong(2, "the start or the end is wrong"), wrong(4, "no person has the fact")],
                "missed": [{"class": "HEALTH", "quote": "68/min", "context": "Puls: 68/min."}]}
     calls = answers(monkeypatch, RECALL, RECALL_AGAIN, checked)
-    spans, usage = w.health_recall(None, HEAD, DENSE, [], DENSE_FOUND)
+    spans, usage = w.health_recall(None, HEAD, DENSE, [], DENSE_FOUND, [])
     assert strings(DENSE, [span for span in spans if span not in DENSE_FOUND]) == [("HEALTH", "Ödeme"), ("HEALTH", "68/min"), ("HEALTH", "Asthma")]
     assert w.HEALTH_RECALL_CALLS == 2 and len(calls) == 3
     assert set(DENSE_FOUND) <= set(spans) and usage == {key: 3 * count for key, count in USAGE.items()} | {"calls": 3}
@@ -1585,10 +1954,10 @@ def test_the_recall_step_names_the_kind_of_each_span_and_takes_health_spans_only
 
 def test_the_recall_step_without_an_addition_makes_no_review_call(monkeypatch):
     calls = answers(monkeypatch, NO_ADDITION, NO_ADDITION)
-    spans, usage = w.health_recall(None, HEAD, DENSE, [], DENSE_FOUND)
+    spans, usage = w.health_recall(None, HEAD, DENSE, [], DENSE_FOUND, [])
     assert spans == DENSE_FOUND and usage["calls"] == 2 and len(calls) == 2
     calls = answers(monkeypatch, NO_ADDITION, RECALL_AGAIN, NO_CHANGE)  # the additions of one call alone are reviewed too
-    spans, usage = w.health_recall(None, HEAD, DENSE, [], DENSE_FOUND)
+    spans, usage = w.health_recall(None, HEAD, DENSE, [], DENSE_FOUND, [])
     assert strings(DENSE, [span for span in spans if span not in DENSE_FOUND]) == [("HEALTH", "Ödeme"), ("HEALTH", "68/min"), ("HEALTH", "Fieber")]
     assert usage["calls"] == 3
 
@@ -1596,21 +1965,21 @@ def test_the_recall_step_without_an_addition_makes_no_review_call(monkeypatch):
 def test_the_recall_step_asks_once_more_and_then_fails_with_the_tokens_of_its_calls(monkeypatch):
     undecided = {"candidates": [{"number": 1, "class": "HEALTH"}], "missed": []}
     calls = answers(monkeypatch, undecided, RECALL, NO_ADDITION, NO_CHANGE)
-    spans, usage = w.health_recall(None, HEAD, DENSE, [], DENSE_FOUND)
+    spans, usage = w.health_recall(None, HEAD, DENSE, [], DENSE_FOUND, [])
     assert len(spans) == len(DENSE_FOUND) + 3 and usage["calls"] == 4
     assert "An earlier answer was not usable: no decision for the candidates ?2. Answer again in full." in calls[1]["prompt"]
     assert "An earlier answer was not usable" not in calls[2]["prompt"]  # the second recall call starts new
     answers(monkeypatch, undecided, undecided)
     with pytest.raises(w.NotPlaced, match="health recall not placed: no decision for the candidates \\?2") as problem:
-        w.health_recall(None, HEAD, DENSE, [], DENSE_FOUND)
+        w.health_recall(None, HEAD, DENSE, [], DENSE_FOUND, [])
     assert problem.value.usage["calls"] == 2
     answers(monkeypatch, RECALL, undecided, undecided)
     with pytest.raises(w.NotPlaced, match="health recall not placed") as problem:  # the second recall call fails: the tokens of the first count too
-        w.health_recall(None, HEAD, DENSE, [], DENSE_FOUND)
+        w.health_recall(None, HEAD, DENSE, [], DENSE_FOUND, [])
     assert problem.value.usage["calls"] == 3 and problem.value.usage["output_tokens"] == 120
     answers(monkeypatch, RECALL, NO_ADDITION, {"wrong": [wrong(9)], "missed": []}, {"wrong": [wrong(9)], "missed": []})
     with pytest.raises(w.NotPlaced, match="review not placed: no first-step span has the numbers 9") as problem:
-        w.health_recall(None, HEAD, DENSE, [], DENSE_FOUND)
+        w.health_recall(None, HEAD, DENSE, [], DENSE_FOUND, [])
     assert problem.value.usage["calls"] == 4  # the two recall calls and the two review calls
 
 
@@ -1783,6 +2152,145 @@ def test_annotate_gives_the_tokens_of_all_calls_when_the_kind_step_fails(monkeyp
     assert problem.value.usage["calls"] == 4 and problem.value.usage["output_tokens"] == 160  # the two find calls and the two kind calls
 
 
+# ---- the answers that cannot be used (final step, item 3) ---------------------------------------------------
+
+CUT = {"stop_reason": "max_tokens", "problems": ["the answer stopped at the token limit"]}
+UNPLACED = {"step": "find", "stop_reason": "end_turn", "problems": ["HEALTH quote 'asthma' in context 'she had asthma'", "no decision for the candidates ?2"]}
+# Step name -> (the call of the step with the list for its unusable answers, the text of the call, an answer that the step can use).
+STEPS = {
+    "find": (lambda unusable: w.first_step(None, HEAD, TEXT, GIVEN, unusable), TEXT, GOOD),
+    "review": (lambda unusable: w.review(None, HEAD, TEXT, GIVEN, FOUND, unusable), TEXT, NO_CHANGE),
+    "recall": (lambda unusable: w.health_additions(None, HEAD, DENSE, DENSE_FOUND, unusable), DENSE, NO_ADDITION),
+}
+
+
+@pytest.mark.parametrize("step", list(STEPS))
+def test_the_retry_after_a_stop_at_the_token_limit_gets_a_larger_limit_and_the_stop_is_logged(step, monkeypatch):
+    """Pilot 5b: 5 calls reached the limit, and the retry had the same limit (4000 + one token per character of the text)."""
+    run, text, usable = STEPS[step]
+    calls, unusable = answers(monkeypatch, None, usable), []
+    _, usage = run(unusable)
+    first = 4000 + len(text)
+    assert [call["max_tokens"] for call in calls] == [first, 2 * first] and usage["calls"] == 2
+    assert unusable == [{"step": step, **CUT}] and CUT["problems"] == [w.CUT_OFF]
+
+
+def test_an_answer_that_is_not_usable_for_another_reason_is_logged_with_its_problems_and_keeps_the_limit(monkeypatch):
+    calls, unusable = answers(monkeypatch, BAD, GOOD), []
+    spans, _ = w.first_step(None, HEAD, TEXT, GIVEN, unusable)
+    assert spans == FOUND and [call["max_tokens"] for call in calls] == [4000 + len(TEXT)] * 2
+    assert unusable == [UNPLACED]
+    calls, unusable = answers(monkeypatch, {"wrong": [wrong(9)], "missed": []}, NO_CHANGE), []
+    w.review(None, HEAD, TEXT, GIVEN, FOUND, unusable)
+    assert unusable == [{"step": "review", "stop_reason": "end_turn", "problems": ["no first-step span has the numbers 9"]}]
+    answers(monkeypatch, GOOD)
+    unusable = []
+    w.first_step(None, HEAD, TEXT, GIVEN, unusable)
+    assert unusable == []  # an answer that the step can use leaves no entry
+
+
+@pytest.mark.parametrize("length, retry", [(9000, 21333), (17333, 21333), (17334, 21334), (30000, 34000)])
+def test_the_larger_limit_stays_under_the_most_tokens_of_a_call_and_never_under_the_first_limit(length, retry, monkeypatch):
+    """The SDK refuses a call without streaming over 21,333 tokens (wide_write.WRITE_TOKENS_MOST): the retry gets twice the first limit up to
+    that number. A text whose first limit is over it already keeps its first limit."""
+    calls = answers(monkeypatch, None, None)
+    with pytest.raises(w.NotPlaced, match="annotation not placed: the answer stopped at the token limit"):
+        w.first_step(None, HEAD, "x" * length, [], [])
+    assert w.MOST_TOKENS == 21333 and [call["max_tokens"] for call in calls] == [4000 + length, retry]
+
+
+def test_two_answers_at_the_token_limit_reject_the_document_with_both_entries(monkeypatch):
+    answers(monkeypatch, None, None)
+    with pytest.raises(w.NotPlaced, match="annotation not placed: the answer stopped at the token limit") as problem:
+        w.annotate(None, SHEET, TEXT, GIVEN)
+    assert problem.value.unusable == ({"step": "find", **CUT}, {"step": "find", **CUT}) and problem.value.usage["calls"] == 2
+    answers(monkeypatch, GOOD, None, None)
+    with pytest.raises(w.NotPlaced, match="review not placed: the answer stopped at the token limit") as problem:
+        w.annotate(None, SHEET, TEXT, GIVEN)
+    assert problem.value.unusable == ({"step": "review", **CUT}, {"step": "review", **CUT}) and problem.value.usage["calls"] == 3
+
+
+def test_annotate_returns_the_unusable_answers_of_every_step_in_call_order(monkeypatch):
+    """Pilot 5b: 20 of 1,184 passes needed the second find answer, and no log said why the first was not usable."""
+    answers(monkeypatch, BAD, GOOD, None, NO_CHANGE)
+    kinds(monkeypatch)
+    result = w.annotate(None, SHEET, TEXT, GIVEN)
+    assert result.unusable == (UNPLACED, {"step": "review", **CUT}) and result.usage["calls"] == 5  # four find calls and the kind call
+    assert len(result.types) == 4
+    answers(monkeypatch, GOOD, NO_CHANGE)
+    assert w.annotate(None, SHEET, TEXT, GIVEN).unusable == ()
+
+
+def test_the_recall_step_logs_its_unusable_answers_and_those_of_its_review(monkeypatch):
+    undecided = {"candidates": [{"number": 1, "class": "HEALTH"}], "missed": []}
+    answers(monkeypatch, undecided, RECALL, NO_ADDITION, None, NO_CHANGE)
+    unusable: list[dict] = []
+    spans, usage = w.health_recall(None, HEAD, DENSE, [], DENSE_FOUND, unusable)
+    assert usage["calls"] == 5 and len(spans) == len(DENSE_FOUND) + 3
+    assert unusable == [{"step": "recall", "stop_reason": "end_turn", "problems": ["no decision for the candidates ?2"]}, {"step": "review", **CUT}]
+
+
+def test_a_document_that_is_rejected_after_an_unusable_answer_keeps_the_entry(monkeypatch):
+    """The entries reach the row also when another check rejects the document: the kind step, or a place of the sheet without a span."""
+    answers(monkeypatch, BAD, GOOD, NO_CHANGE)
+    kinds(monkeypatch)
+
+    def model_kinds(client, head, text, marks, spans):
+        raise w.NotPlaced("kinds not placed: span 1 has no type", {**USAGE, "calls": 2})
+
+    monkeypatch.setattr(w.wide_kind_model, "model_kinds", model_kinds)
+    with pytest.raises(w.NotPlaced, match="kinds not placed") as problem:
+        w.annotate(None, SHEET, TEXT, GIVEN)
+    assert problem.value.unusable == (UNPLACED,) and problem.value.usage["calls"] == 5
+    text = "País: Argentina\nResidente fiscal solo en Argentina."
+    unplaced = {"candidates": [], "spans": [{"class": "HEALTH", "quote": "asma", "context": "tiene asma"}]}
+    answers(monkeypatch, unplaced, {"candidates": [], "spans": []}, NO_CHANGE)
+    with pytest.raises(w.UnlabelledPlace, match="fiscal solo en Argentina") as problem:
+        w.annotate(None, SHEET, text, [span_of(text, "Argentina", "REGION_OR_COUNTRY")])
+    assert problem.value.unusable == ({"step": "find", "stop_reason": "end_turn", "problems": ["HEALTH quote 'asma' in context 'tiene asma'"]},)
+    assert problem.value.usage["calls"] == 3
+
+
+def test_a_refusal_after_an_unusable_answer_rejects_the_document_with_the_entry_and_the_tokens_of_the_steps_before(monkeypatch):
+    """Fix round 1 of the final step, item 3: a response that did not end by itself (write.finished_answer raises Rejected for a refusal)
+    left annotate() as a plain Rejected, so the row of the document lost the entries of the answers before it."""
+    answers(monkeypatch, None, Rejected("stop_reason refusal"))  # the find call after a cut answer is refused
+    with pytest.raises(w.NotFinished, match="^stop_reason refusal$") as problem:
+        w.annotate(None, SHEET, TEXT, GIVEN)
+    assert problem.value.unusable == ({"step": "find", **CUT},) and problem.value.usage == {}  # no step ended, so no tokens are known
+    answers(monkeypatch, BAD, GOOD, Rejected("stop_reason refusal"))  # the review is refused
+    with pytest.raises(w.NotFinished, match="^stop_reason refusal$") as problem:
+        w.annotate(None, SHEET, TEXT, GIVEN)
+    assert problem.value.unusable == (UNPLACED,) and problem.value.usage == {**{key: 2 * count for key, count in USAGE.items()}, "calls": 2}
+
+
+def test_a_refusal_of_the_kind_call_or_of_the_first_call_leaves_the_pass_in_the_same_way_and_a_reject_of_code_before_a_call_does_not(monkeypatch):
+    answers(monkeypatch, BAD, GOOD, NO_CHANGE)
+    kinds(monkeypatch)
+
+    def model_kinds(client, head, text, marks, spans):
+        raise Rejected("stop_reason refusal")
+
+    monkeypatch.setattr(w.wide_kind_model, "model_kinds", model_kinds)
+    with pytest.raises(w.NotFinished, match="^stop_reason refusal$") as problem:
+        w.annotate(None, SHEET, TEXT, GIVEN)
+    assert problem.value.unusable == (UNPLACED,) and problem.value.usage["calls"] == 3
+    answers(monkeypatch, Rejected("stop_reason refusal"))
+    with pytest.raises(w.NotFinished, match="^stop_reason refusal$") as problem:
+        w.annotate(None, SHEET, TEXT, GIVEN)
+    assert (problem.value.unusable, problem.value.usage) == ((), {}) and isinstance(problem.value, w.NotPlaced)
+    # A text with a mark character is rejected before a call: it has no tokens and no entries, and stays a plain Rejected.
+    with pytest.raises(Rejected, match="mark character") as problem:
+        w.annotate(None, SHEET, TEXT + w.OPEN, GIVEN)
+    assert not isinstance(problem.value, w.NotPlaced)
+
+
+def test_a_result_and_a_reject_that_a_caller_builds_without_entries_have_none():
+    """wide_kind_model, wide_remap and the tests of other packages build Annotated and NotPlaced with the arguments of before."""
+    assert w.Annotated({}, [], {"calls": 2}).unusable == () and w.NotPlaced("review not placed", {"calls": 2}).unusable == ()
+    assert w.PlaceInName("place inside the name of a body", {"calls": 1}, ({"step": "find", **CUT},)).unusable == ({"step": "find", **CUT},)
+
+
 @pytest.mark.parametrize("named", [{"asthma": "city"}, {"nurse": "diagnosis_or_condition"}])
 def test_a_type_of_another_family_than_its_span_is_an_error_of_the_kind_step(named, monkeypatch):
     """wide_kind_model checks its answer against KIND_TYPES; the annotator checks the class of the type against the taxonomy."""
@@ -1912,12 +2420,28 @@ def test_ask_gives_no_answer_at_the_token_limit_and_rejects_every_other_stop():
         w.ask(Client("refusal"), "the prompt", w.SCHEMA, "high", max_tokens=5000)
 
 
-def test_ask_keeps_an_answer_that_is_cut_in_a_thinking_block_after_it():
-    """Sonnet 5.5 sometimes opens a thinking block after its finished answer and fills the token limit with it (write.finished_answer)."""
+def test_ask_gives_no_answer_at_the_token_limit_also_when_a_text_block_stands_before_the_cut():
+    """Sonnet 5.5 sometimes opens a thinking block after its answer and fills the token limit with it (write.finished_answer). Until the final
+    step (item 3) the annotator kept such an answer. Pilot 5b accepted 3 documents after such a call, and no log could show that the text
+    block was whole. Now every stop at the limit is an unusable answer: the step asks again with a larger limit."""
     client = Client("max_tokens", '{"spans": []}')
     client.response.content.append(SimpleNamespace(type="thinking", thinking="..."))
-    answer, _ = w.ask(client, "the prompt", w.SCHEMA, "high", max_tokens=5000)
-    assert answer == {"spans": []}
+    answer, usage = w.ask(client, "the prompt", w.SCHEMA, "high", max_tokens=5000)
+    assert answer is None and usage["output_tokens"] == 3
+
+
+def test_a_stop_at_the_limit_after_the_answer_counts_only_for_a_caller_that_says_so():
+    """write.call (the writer and the reviewer, which have one call and no retry) keeps the answer that stands before the cut; the annotator
+    calls and the kind call do not."""
+    answer, thinking = SimpleNamespace(type="text", text='{"spans": []}'), SimpleNamespace(type="thinking", thinking="...")
+    cut_after = SimpleNamespace(stop_reason="max_tokens", content=[thinking, answer, thinking])
+    assert write.finished_answer(cut_after) is None and write.finished_answer(cut_after, cut_after_answer=True) == '{"spans": []}'
+    cut_inside = SimpleNamespace(stop_reason="max_tokens", content=[thinking, SimpleNamespace(type="text", text='{"spa')])
+    assert write.finished_answer(cut_inside) is None and write.finished_answer(cut_inside, cut_after_answer=True) is None
+    finished = SimpleNamespace(stop_reason="end_turn", content=[thinking, answer])
+    assert write.finished_answer(finished) == write.finished_answer(finished, cut_after_answer=True) == '{"spans": []}'
+    with pytest.raises(Rejected, match="stop_reason refusal"):
+        write.finished_answer(SimpleNamespace(stop_reason="refusal", content=[answer]))
 
 
 # ---- agreement and the gate -------------------------------------------------------------------------------

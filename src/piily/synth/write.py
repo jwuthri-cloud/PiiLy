@@ -340,7 +340,8 @@ def call(client: anthropic.Anthropic, model: str, system: str, prompt: str, sche
     The system prompt is marked for the prompt cache: it is the same for every document of a step, so only the first calls
     pay for it in full. input_tokens counts only the tokens that were not read from or written to the cache.
 
-    The answer is the finished answer of the response (finished_answer). A response without one rejects the sheet.
+    The answer is the finished answer of the response (finished_answer; a stop at the token limit after the answer counts, because
+    this call has no retry). A response without one rejects the sheet.
     Tried and dropped: thinking "between_tools" for Sonnet as reviewer. No thinking block came any more (16 of 16 calls), but
     Sonnet then reported plain dates as dates of birth (8 of 120 documents of a live run; 0 of 9 calls with the default thinking).
     """
@@ -349,24 +350,27 @@ def call(client: anthropic.Anthropic, model: str, system: str, prompt: str, sche
         messages=[{"role": "user", "content": prompt}],
         output_config={"effort": "medium", "format": {"type": "json_schema", "schema": schema}},
     )
-    text = finished_answer(response)
+    text = finished_answer(response, cut_after_answer=True)
     if text is None:
         # No fallback model on purpose: a cut-off answer is recorded and the sheet is rejected.
         raise Rejected(f"stop_reason {response.stop_reason}")
     return json.loads(text), {key: getattr(response.usage, key) or 0 for key in USAGE_KEYS}
 
 
-def finished_answer(response: anthropic.types.Message) -> str | None:
-    """The text of the finished answer of a response; None when the response stopped at the token limit inside its answer.
+def finished_answer(response: anthropic.types.Message, cut_after_answer: bool = False) -> str | None:
+    """The text of the finished answer of a response; None when the response stopped at the token limit.
 
     The answer is the first text block. Sonnet 5.5 sometimes opens a thinking block after its finished answer and writes it up
-    to the token limit (2 of 120 reviews of wide_smoke3; a limit of 16,000 tokens was filled too). Such a response is cut
-    after the answer, so the answer counts. Raise Rejected for every other response that does not end by itself (a refusal).
+    to the token limit (2 of 120 reviews of wide_smoke3; a limit of 16,000 tokens was filled too). With `cut_after_answer` such a
+    response counts as finished and its answer is returned: call() asks for this, because the writer and the reviewer have one
+    call and no retry. Without it every stop at the limit gives None, also with a text block before the cut: the annotator and
+    the kind call ask once more (final step, item 3: pilot 5b accepted 3 documents after such a response, and no log could show
+    that the text block was whole). Raise Rejected for every other response that does not end by itself (a refusal).
     Every caller of messages.create that asks for a JSON answer reads the response through this function.
     """
     kinds = [block.type for block in response.content]
-    cut_after_answer = response.stop_reason == "max_tokens" and "text" in kinds[:-1] and kinds[-1] == "thinking"
-    if response.stop_reason == "end_turn" or cut_after_answer:
+    after_answer = cut_after_answer and response.stop_reason == "max_tokens" and "text" in kinds[:-1] and kinds[-1] == "thinking"
+    if response.stop_reason == "end_turn" or after_answer:
         return next(block.text for block in response.content if block.type == "text")
     if response.stop_reason == "max_tokens":
         return None

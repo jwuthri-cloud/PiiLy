@@ -96,8 +96,8 @@ One sheet (_sheet):
    charge of a police report is the charge of the suspect, never of the victim; the account of another country of an MT103 is
    the account of the beneficiary, under the tag of that party; every MT103 holds it, and no company beside that person: ROLE_MUST_HOLD,
    ONE_PARTY_FIELDS). The sheet of an opinion or a judgment of a higher court holds 4 to 10
-   citations of court decisions, the rows that were cut from one hold 1 (CITATION_COUNTS), each a value of its own, and the surname of its advocate general or judge in
-   capitals for the heading (HEADING_NAMES). One record holds facts of two special
+   citations of court decisions, the rows that were cut from one hold 1 (CITATION_COUNTS), each a value of its own, and the title and the surname of its advocate general or judge in
+   capitals for the heading (HEADING_NAMES: the job noun of the title is an OCCUPATION piece, the surname a PERSON_NAME piece). One record holds facts of two special
    categories at most (D21; taxonomy.MOST_SPECIAL_CATEGORIES) and two of the sensitive facts that stand apart (MOST_APART_FACTS:
    substance use, mental health, sexual and reproductive health), the expiry date of a card only beside the card (NEEDS), the
    name of an employer only for a person who works, and no person owns the mailbox of a role (ORGANISATION_VALUES).
@@ -116,7 +116,8 @@ One sheet (_sheet):
    authority where no maker serves the court file: TWIN_STAND_INS), also when the
    document type does not list it; the twin without a label of a value (taxonomy.TWINS: the number of a batch, a lot or a form in 9 digits beside a long
    access code), in the same block or text, but not in a file of a fixed syntax (SYNTAX_FILES); in a bank or trade message its plain numbers, each a field of that message type
-   (MESSAGE_NUMBERS), and no other look-alike (the references of the head of a payment file have a label: add_head_references); and on the other sheets one
+   (MESSAGE_NUMBERS), and no other look-alike (the references of the head of a payment file have a label: add_head_references; so has the line of
+   blocks 1 and 2 of a SWIFT message, the first value of its sheet: add_swift_header); and on the other sheets one
    look-alike without a label at most (LOOKALIKE_SHARE of the sheets): a kind of LOOKALIKES of the domain of the
    document whose words the document type says (LOOKALIKE_WORDS: an article number on an order, a commit hash in a pipeline
    log), a free service number with its cue, a public sample number, a number of the shape of a cue value under a
@@ -224,6 +225,20 @@ if not MODERN_TYPES <= set(taxonomy.ENTITY) or not NEVER_OLD <= set(taxonomy.DOC
 #   banks print it on statements since the rules for payments in euros of 2001 to 2003).
 # - A phone number of a type with a format for mobile numbers (MOBILE_TYPES): before MOBILE_YEAR only in a format for a
 #   landline (LANDLINE_FORMAT); the format "international" gives mobile numbers too.
+# Pilot 5 (19 of 51 old sheets held a later thing, each from the sheet; on drafts with a date of long ago 130 of 1,180 held one
+# of the things below). Their years are not from memory: each is from a dated source that the lead's check of that pilot names
+# (results/logs/wide_r2_6k/lead_g4/pilot5_lead_verify.json, result "old-sheets-years"; so are the four years of pilot 5 in
+# FIRST_YEARS). A scheme that started inside a year gets that year: the rule compares years, not days.
+# - FORMAT_YEARS: entity type -> the start of a format of its maker (Made.format) -> the first year of that format. The other
+#   formats of the type stay; the date of long ago of a sheet is not before the earliest format of a type whose formats all
+#   have a year (first_old_year). LOINC: 1994 (Regenstrief). The Portuguese plate AA-00-AA: first issued on 3 March 2020, the
+#   form before it from 25 May 2005 (IMT). The Colombian PPT: Decreto 216 of 1 March 2021, art. 10 (Cancillería).
+# - CUE_YEARS: entity type -> a word -> the first year of a cue or a text with that word (the A-number is old, the authority
+#   USCIS is of 1 March 2003: uscis.gov).
+# - An amount that names the real of Brazil (REAL): from REAL_YEAR on (the real is of 1 July 1994: Agência Brasil).
+# - LAW_BOUND_TYPES: the name of a public body and the terms of five lists that follow the law of today (legal capacity, care
+#   directive, benefit, immigration status, gender identity) stand on no sheet before LAW_BOUND_YEAR. That is a yes or no per
+#   type, with no year for each name or term: 7 of the 19 cases were single values of these lists.
 # The maker is asked again for such a value (KIND_TRIES): a British account also has the form of a sort code with an account
 # number. The makers know one currency per country, so a sheet of a country of the euro holds no amount before EURO_YEAR; the
 # types of EURO_TYPES are the amounts that the makers write with the currency, and the types of IBAN_TYPES the accounts that
@@ -240,8 +255,19 @@ FIRST_YEARS = {
     # review of package sampler-2, read on old sheets: an Aadhaar number on a form of 1995, an RPPS number on a note of 1991 (the
     # older ADELI number is lost with it), a voter card of the INE on a record of 1976, a pharmacogenetic type in 1986
     "in_aadhaar": 2010, "fr_rpps_adeli": 2010, "mx_ine_voter_card": 2014, "pharmacogenetic_or_hla_type": 2005,
+    # pilot 5: the card of the Brazilian migration law of 2017 (Lei 13.445; issued from 2018: folder of the justice ministry), the
+    # Australian register of health practitioners (1 July 2010: Senate committee report), the chip number of ISO 11784 (2nd
+    # edition of August 1996: WSAVA overview), the 9 digits of every Portuguese number (31 October 1999: ANACOM, by Wikipedia)
+    "br_rnm": 2018, "au_ahpra": 2010, "animal_microchip_number": 1996, "phone_pt": 1999,
 }
+FORMAT_YEARS = {"lab_or_billing_code": {"LOINC": 1994}, "plate_pt": {"since 2020": 2020, "2005-2020": 2005}, "co_cedula_extranjeria": {"PPT": 2021}}
+CUE_YEARS = {"us_immigration_number": {"USCIS": 2003}}
+LAW_BOUND_TYPES = frozenset({"public_body_name", "legal_capacity_status", "care_directive_or_donor_status", "benefit_received", "immigration_status",
+                             "gender_identity"})
+LAW_BOUND_YEAR = 1990
 EURO, EURO_YEAR, MONEY_CLASSES = re.compile(r"€|\bEUR\b|\beuros?\b", re.IGNORECASE), 2002, frozenset({"INCOME", "AMOUNT"})
+REAL, REAL_YEAR = re.compile(r"R\$|\bBRL\b|\breais\b", re.IGNORECASE), 1994
+CURRENCY_YEARS = {"EUR": (EURO, EURO_YEAR), "BRL": (REAL, REAL_YEAR)}  # the code of a currency (CURRENCIES) -> how an amount names it, its first year
 IBAN_SHAPE, IBAN_YEAR, ACCOUNT_CLASS = re.compile(r"[A-Za-z]{2}\d{2}(?: ?[A-Za-z\d]){11,30}"), 2003, "BANK_ACCOUNT"
 EURO_TYPES = frozenset({"salary_or_income", "balance_or_debt", "tax_or_asset_fact"})
 IBAN_TYPES = frozenset({"bank_account_ie", "bank_account_fr", "bank_account_be", "bank_account_ch", "bank_account_es", "bank_account_de", "bank_account_at",
@@ -251,6 +277,11 @@ MOBILE_TYPES = frozenset(entity_type.id for entity_type in taxonomy.entity_types
                          if any("mobile" in taxonomy.description_of(form) for form in taxonomy.verified_formats(entity_type.id)))
 if not set(FIRST_YEARS) | EURO_TYPES | IBAN_TYPES <= set(taxonomy.ENTITY) or not all(OLD_DATE_FIRST.year < year < DATE_START.year for year in FIRST_YEARS.values()):
     raise ValueError("FIRST_YEARS, EURO_TYPES or IBAN_TYPES names an entity type that the taxonomy does not have, or a year outside the dates of the sheets")
+if not set(CUE_YEARS) | LAW_BOUND_TYPES <= set(taxonomy.ENTITY) or LAW_BOUND_TYPES & set(FIRST_YEARS):
+    raise ValueError("CUE_YEARS or LAW_BOUND_TYPES names an entity type that the taxonomy does not have, or a type of FIRST_YEARS")
+for _type_id, _starts in FORMAT_YEARS.items():
+    if not all(any(taxonomy.description_of(form).startswith(start) for form in taxonomy.verified_formats(_type_id)) for start in _starts):
+        raise ValueError(f"FORMAT_YEARS: {_type_id} has no verified format that starts with one of {sorted(_starts)}")
 # What the topic of a sheet with a date of long ago tells the writer (the sheet of 1972 said "generated electronically"). A sheet
 # before OLD_EXAMPLE_BEFORE also gets an example with its own year (review of package sampler-2: the example "a text of 1972" stood
 # on every such sheet, also on one of 1995 or 2012, where a computer writes a document and a text names a web site).
@@ -643,9 +674,14 @@ if not APART_CLASSES <= set(taxonomy.CLASS) or not APART_TYPES <= set(taxonomy.E
 CITATION_TYPE, CITATION_TRIES = "case_citation", 6
 CITATION_COUNTS = {"legal_case_law_opinion": (4, 10), "legal_citation_rows": (1, 1)}
 # Document type -> (the role of its scene whose person the heading names by the surname in capitals, the share of its sheets with such a
-# heading). Decision D40, J5: in "OPINION OF ADVOCATE GENERAL WAHL" the title stays outside the span and the surname is PERSON_NAME.
+# heading). In "OPINION OF ADVOCATE GENERAL WAHL" the surname is PERSON_NAME (decision D40, J5) and the job noun of the title is
+# OCCUPATION (final step, item 6: lead decision E3 of 2026-11-28, which replaces D40 J5 for the title of a heading; pilot 5b labelled
+# the title before a name in about one third of the places).
 # The value is the title in capitals (HEADING_TITLES: language -> the title of a man, of a woman) and the surname, in the format
-# HEADING_FORMAT of person_family_name; the piece is the surname. The title is the carrier: a short surname has its label only there.
+# HEADING_FORMAT of person_family_name. Its pieces: the job noun of the title as a value of HEADING_TITLE_TYPE (the title without the
+# form of address at its end, HEADING_ADDRESSES: "AVOCAT GÉNÉRAL" of "AVOCAT GÉNÉRAL MME"; the German genitive as it is written),
+# and the surname. The title is the carrier: a short surname has its label only there. The title piece is a label and nothing
+# more: the plan and the writer variations do not read it (_is_heading_title).
 # The title has the form that stands after the article in the heading of an opinion of the Court of Justice (the titles of the
 # opinions on https://curia.europa.eu/jcms/jcms/p1_4535939/de, .../p1_236060/fr, .../P_150408/es, .../p1_4937802/es,
 # .../p1_4262572/it, .../p1_5165899/pt, read on 2026-11-27): "Schlussanträge des Generalanwalts ...", "der Generalanwältin ...";
@@ -658,9 +694,27 @@ HEADING_NAMES = {
     "legal_case_law_opinion": ("the advocate general who delivers the opinion, or the judge who writes the judgment: the surname stands in capitals in the heading", 1.0),
     "legal_citation_rows": ("the advocate general or the judge that the heading of the text names", 0.5),
 }
-HEADING_TYPE, HEADING_FORMAT = "person_family_name", "upper case"
+HEADING_TYPE, HEADING_FORMAT, HEADING_TITLE_TYPE = "person_family_name", "upper case", "occupation_or_job_title"
+HEADING_ADDRESSES = ("M.", "MME", "SR.", "SRA.")
 HEADING_TITLES = {"en": ("ADVOCATE GENERAL", "ADVOCATE GENERAL"), "fr": ("AVOCAT GÉNÉRAL M.", "AVOCAT GÉNÉRAL MME"), "es": ("ABOGADO GENERAL SR.", "ABOGADA GENERAL SRA."),
                   "de": ("GENERALANWALTS", "GENERALANWÄLTIN"), "it": ("AVVOCATO GENERALE", "AVVOCATO GENERALE"), "pt": ("ADVOGADO-GERAL", "ADVOGADA-GERAL")}
+
+
+def _title_noun(title: str) -> str:
+    """The job noun of a heading title (HEADING_TITLES): the title without the form of address at its end (HEADING_ADDRESSES)."""
+    noun, _, last = title.rpartition(" ")
+    return noun if last in HEADING_ADDRESSES else title
+
+
+def _is_heading_title(value: SheetValue, piece: Piece) -> bool:
+    """True for the title piece of a heading name (_Draft._heading_name). It is a label of the heading and nothing more: one of a
+    few fixed strings, which the writer copies with the surname. So the plan does not count it as a job title (_value_types), and
+    it is no sensitive value of the sheet for a writer variation (_Draft._variations). Review of the final step: counted, the
+    titles took the place of 4 in 10 job titles of the pool (315 to 191 pieces on 4 plans of 1,800 sheets; the type has
+    TOP_TYPE_SHARE of its class), and 15 of 164 heading sheets asked the writer for a sensitive term that they did not hold."""
+    return value.entity_type == HEADING_TYPE and piece.entity_type == HEADING_TITLE_TYPE
+
+
 # Document type -> (the share of its sheets, what the topic of such a sheet tells the writer about the numbers of its paragraphs).
 PARAGRAPH_NUMBERS = {"legal_case_law_opinion": (0.5, " Each paragraph starts with its number and 6 spaces.")}
 for _document_id, (_role, _) in HEADING_NAMES.items():
@@ -782,8 +836,9 @@ if not all(set(type_ids) <= set(makers.MAKERS) for type_ids in FORM_TYPES.values
 KEEPS_ITS_CUE = frozenset({*GENERIC_TYPES, *taxonomy.ONE_OF_GROUPS["foreign"], "driving_licence_es", "driving_licence_co"})
 # No number stands in the place of its name on a document type whose topic is a payment card (lead decision 15 of gate G3;
 # _is_about_a_card): a call or a chat in which a customer gives card details says "card" right before the number ("Je vous écoute
-# pour la carte."), and the check of the writer side rejects a naming word before a number in the place of its name (1 of 5 such
-# sheets of the live smoke).
+# pour la carte."), so the number does not stand in the place of its name there (1 of 5 such sheets of the live smoke). Since item
+# S6 of batch 5 the writer side keeps a document with a naming word before such a number: wide_write.named_in_place names the
+# number and the variation is left out of meta["variations"].
 CARD_CLASS = "PAYMENT_CARD"
 # Document types whose values the writer puts into SQL literals: a query and the dumps of INSERT statements. A value with an
 # apostrophe cannot be an exact copy and right SQL there (live smoke: 'Italo D''Agostino'; lead decision 15 of gate G3), so the
@@ -804,6 +859,10 @@ LOOSE_REGISTER_LAYOUTS = frozenset({"chat", "short_text", "transcript", "subtitl
 PRINTED_ROWS = frozenset({"legal_citation_rows"})
 if any(taxonomy.DOCUMENT[document_id].layout != "short_text" for document_id in PRINTED_ROWS):
     raise ValueError("PRINTED_ROWS names a document type that is no short text")
+# So are the printed cards and slips of that layout (taxonomy.CARD_DOCUMENTS: the label of a pharmacy, the receipt of a card
+# payment, a shipping label): a shop or a pharmacy prints them (pilot 5: 2 of 16 pharmacy labels were dictated speech or a pick-up
+# message, 9 of 16 had a casual or hurried register).
+PRINTED_CARDS = frozenset(document_id for document_id in taxonomy.CARD_DOCUMENTS if taxonomy.DOCUMENT[document_id].layout == "short_text")
 PRIVATE_DOMAINS = frozenset({"family", "social", "community", "assistant", "gaming"})
 # Layouts whose topic names a register. What the document says is the topic of its document type (taxonomy.SCENE). The sampler draws no
 # situation apart from it (a thank-you, a first draft that was never sent): a certificate or a report cannot hold one.
@@ -882,20 +941,31 @@ def can_be_old(document_id: str) -> bool:
 
 def first_year(type_id: str) -> int:
     """The first year in which a paper could hold a value of the entity type: the year of FIRST_YEARS; the first year of the sheets
-    of today for a type or a class of today (MODERN_TYPES, MODERN_CLASSES); 0 for every other type."""
+    of today for a type or a class of today (MODERN_TYPES, MODERN_CLASSES); LAW_BOUND_YEAR for a name or a term that follows the
+    law of today (LAW_BOUND_TYPES); 0 for every other type."""
     if type_id in MODERN_TYPES or taxonomy.ENTITY[type_id].label_class in MODERN_CLASSES:
         return DATE_START.year
-    return FIRST_YEARS.get(type_id, 0)
+    return LAW_BOUND_YEAR if type_id in LAW_BOUND_TYPES else FIRST_YEARS.get(type_id, 0)
+
+
+def _earliest_format_year(type_id: str) -> int:
+    """The first year of the earliest format of the entity type when each of its formats has a first year (FORMAT_YEARS: a plate of
+    Portugal has no format before 2005); 0 for every other type."""
+    years = [next((year for start, year in FORMAT_YEARS.get(type_id, {}).items() if taxonomy.description_of(form).startswith(start)), 0)
+             for form in taxonomy.verified_formats(type_id)]
+    return min(years, default=0)
 
 
 @functools.cache
 def first_old_year(document_id: str, country: str, lang: str) -> int:
     """The first year of a date of long ago of a sheet of the document type in the country: the latest first year of the values
     that such a sheet always holds (taxonomy.MUST_HOLD: each type that the country serves; taxonomy.CORE_TYPES: the earliest of
-    them). The first year of a type in a country: first_year, the year of the euro for an amount in a country of the euro
-    (EURO_TYPES, CURRENCIES), the year of the IBAN for an account that is written only as an IBAN (IBAN_TYPES)."""
+    them). The first year of a type in a country: first_year, the year of the currency for an amount in a country of the euro
+    or of the real (EURO_TYPES, CURRENCIES, CURRENCY_YEARS), the year of the IBAN for an account that is written only as an IBAN
+    (IBAN_TYPES), the year of the earliest format of a type whose formats all have a first year (_earliest_format_year)."""
     def year_of(type_id: str) -> int:
-        return max(first_year(type_id), EURO_YEAR if type_id in EURO_TYPES and CURRENCIES[country] == "EUR" else 0, IBAN_YEAR if type_id in IBAN_TYPES else 0)
+        currency_year = CURRENCY_YEARS[CURRENCIES[country]][1] if type_id in EURO_TYPES and CURRENCIES[country] in CURRENCY_YEARS else 0
+        return max(first_year(type_id), currency_year, IBAN_YEAR if type_id in IBAN_TYPES else 0, _earliest_format_year(type_id))
 
     listed = _sheet_types(document_id, country, lang)
     core = [year_of(type_id) for type_id in taxonomy.CORE_TYPES.get(document_id, ()) if type_id in listed]
@@ -1243,7 +1313,9 @@ def _domains(*keys: str) -> frozenset[str]:
 # "a neutral word (record, batch, file)" the writer made it the file of the person in 2 of 2 live documents ("Mon dossier est le
 # 661-271-726", "Your record 635.574.647"): a customer number without a label ("record ID" is a cue of customer_number). The kind
 # names a thing of the organisation: a batch, a lot or a blank form. Its hint (LOOKALIKES) forbids the file, the record and the
-# account of a person and the words "my" and "your".
+# account of a person and the words "my" and "your". Pilot 5 (3 of 51 twins read wrong, all in documents with no goods and no
+# form): the hint also names the two forms of that failure, the number under which a request or a message is registered and
+# a number after "Ref.". The cause is not proven at n = 3, so there is no new check.
 NINE_DIGIT_NAME = "batch, lot or form number of 9 digits (a number of goods or of a blank form, not a code and not a file of a person)"
 GOODS_DOMAINS = _domains("retail", "logistics", "support", "automotive", "company_registry", "pharmacy")
 DEVICE_DOMAINS = _domains("retail", "support", "it_helpdesk", "smart_home", "telecom", "automotive", "insurance", "utilities")
@@ -1326,7 +1398,8 @@ LOOKALIKES = (
     LookAlike("one_time_code", NINE_DIGIT_NAME, _nine_digits,
               _domains("logistics", "retail", "support", "pharmacy", "research", "public_admin", "insurance", "company_registry", "it_helpdesk", "telecom", "utilities"),
               "write it as the number of a batch, of a lot or of a blank form of the organisation, never as the file, the record, the case or the account of a "
-              "person, never with 'my' or 'your', and never after a word for a phone, a social security number or a bank routing number"),
+              "person, never with 'my' or 'your', never as the number under which a request or a message is registered, never after 'Ref.', and never after "
+              "a word for a phone, a social security number or a bank routing number"),
     LookAlike("asset_tag", "model or lot number of a medical device (the same for every device of the model, not a serial number)",
               _filled("REF @@-####", "REF ###-###", "LOT #######", "LOT @@####@", "(10)@#####"), _domains("health", "pharmacy", "research", "insurance")),
     LookAlike("investment_or_pension_account", "CUSIP of a public security", _cusip, _domains("banking", "investment", "tax")),
@@ -1743,9 +1816,11 @@ def _row_numbers(rng: random.Random, lang: str, country: str, rows: int) -> list
 
 
 def _sequence_numbers(rng: random.Random, lang: str, country: str, rows: int) -> list[str]:
-    """The sequence numbers of the records of an export: 12 digits (too few for a card number), one after the other."""
-    first = rng.randint(100_000_000_000, 999_999_999_000)
-    return [str(first + row) for row in range(rows)]
+    """The sequence numbers of the records of an export: a counter of the file, 6 digits with leading zeros from a low start, one
+    after the other (pilot 5: a cell of 12 digits from a random start read as a reference beside the labelled reference column;
+    19 of 47 such sheets were rejected through the reviewer)."""
+    first = rng.randint(1, 4000)
+    return [f"{first + row:06d}" for row in range(rows)]
 
 
 def _currency(rng: random.Random, lang: str, country: str, rows: int) -> list[str]:
@@ -2102,17 +2177,19 @@ def _hex_code(length: int) -> Callable[[random.Random, str], str]:
     return make
 
 
-_SWIFT_HEADER = ("session number and sequence number of the basic header (block 1: the 10 digits after the address of the sender)", "transaction_reference",
-                 _filled("%#########"))
+# The basic header of a SWIFT message is no plain number (pilot 5: the item "session number and sequence number of the basic
+# header" asked for block 1 and gave no bank code for it; 39 of 42 rejects of the MT103 and MT940 sheets came from it). The sheet
+# gives the line of blocks 1 and 2 whole, as a labelled value (_Draft.add_swift_header).
 _SWIFT_TRAILER = (("checksum of the trailer (block 5: CHK and 12 hex characters)", "transaction_reference", _hex_code(12)),
                   ("authentication code of the trailer (block 5: MAC and 8 hex characters)", "transaction_reference", _hex_code(8)))
 MESSAGE_NUMBERS = {
-    "banking_swift_mt103": (_SWIFT_HEADER, *_SWIFT_TRAILER,
+    "banking_swift_mt103": (*_SWIFT_TRAILER,
                             ("exchange rate (tag :36:)", "transaction_reference", lambda rng, lang: f"{rng.randint(0, 1)},{rng.randint(1001, 9989)}")),
     "banking_mt940_statement": (
         ("statement number with its sequence number (tag :28C:)", "transaction_reference", _filled("#####/###", "#####/#####", "###/#")),
-        ("bank reference of an entry (the code after // in tag :61:)", "transaction_reference", _filled("@@##########@@##", "##########@@@@##", "FT###########")),
-        _SWIFT_HEADER, *_SWIFT_TRAILER),
+        # one entry: 8 of 24 texts of pilot 5 wrote a second "//" reference of their own, which has no item on the sheet
+        ("bank reference of one entry (the code after // on one :61: line only)", "transaction_reference", _filled("@@##########@@##", "##########@@@@##", "FT###########")),
+        *_SWIFT_TRAILER),
     "banking_bai2_file": (
         ("identification number of the file (record 01)", "transaction_reference", _filled("%####", "%######", "%########")),
         ("control total of an account, of a group or of the file (records 49, 98 and 99)", "transaction_reference",
@@ -2138,7 +2215,7 @@ MESSAGE_NUMBERS = {
 }
 MESSAGE_NUMBER_NOTE = "; it has no label"  # what the sheet adds to the name of such a number, for the writer
 # Document type -> (the fewest, the most) such numbers on its sheet: a banking file of a fixed syntax 3 to 8, an EDIFACT order 2 to 5,
-# and never more than the fields of the message type (MESSAGE_NUMBERS: 3 to 5 today). An ISO 20022 file holds its control sum and
+# and never more than the fields of the message type (MESSAGE_NUMBERS: 3 or 4 today). An ISO 20022 file holds its control sum and
 # the count of its records (RECORD_COUNTS): the syntax has no other number without a label, since the id of the message and of the
 # batch are references with a label (lead decision B12). An article master file holds 5 or 6 of its columns: with one labelled
 # value (the supplier) it reaches the fewest values of its layout.
@@ -2370,8 +2447,9 @@ def _has_masked_value(sheet: WideSheet) -> bool:
 
 
 def _value_types(value: SheetValue) -> tuple[str, ...]:
-    """The entity types that a sheet value counts for in the plan: each type of its pieces once. The lines of one key block are one value."""
-    return tuple(dict.fromkeys(piece.entity_type for piece in value.pieces))
+    """The entity types that a sheet value counts for in the plan: each type of its pieces once. The lines of one key block are one
+    value. The title of a heading name does not count (_is_heading_title): the plan steers the job titles of the pool."""
+    return tuple(dict.fromkeys(piece.entity_type for piece in value.pieces if not _is_heading_title(value, piece)))
 
 
 @functools.cache
@@ -3028,12 +3106,15 @@ class _Draft:
     @staticmethod
     def _first_year(type_id: str, made: Made) -> int:
         """The first year in which a paper could hold this value: the latest first year of the types of its pieces (first_year), of
-        the euro for an amount that names it, of the IBAN for an account number of that form, and of the mobile phone for a
-        phone number that is not in a format for a landline (see FIRST_YEARS)."""
+        its format (FORMAT_YEARS), of a word of its cue or its text (CUE_YEARS), of the euro or the real for an amount that names
+        it (CURRENCY_YEARS), of the IBAN for an account number of that form, and of the mobile phone for a phone number that is
+        not in a format for a landline (see FIRST_YEARS)."""
         label_class = taxonomy.ENTITY[type_id].label_class
         years = [first_year(part.entity_type) for part in makers.pieces(type_id, made)]
-        if label_class in MONEY_CLASSES and EURO.search(made.text):
-            years.append(EURO_YEAR)
+        years += [year for start, year in FORMAT_YEARS.get(type_id, {}).items() if made.format.startswith(start)]
+        years += [year for word, year in CUE_YEARS.get(type_id, {}).items() if word.casefold() in f"{made.cue} {made.text}".casefold()]
+        if label_class in MONEY_CLASSES:
+            years += [year for names_it, year in CURRENCY_YEARS.values() if names_it.search(made.text)]
         if label_class == ACCOUNT_CLASS and IBAN_SHAPE.fullmatch(made.value):
             years.append(IBAN_YEAR)
         if type_id in MOBILE_TYPES and not made.format.startswith(LANDLINE_FORMAT):
@@ -3325,9 +3406,10 @@ class _Draft:
             self._fill_items()
 
     def _heading_name(self) -> None:
-        """The heading name of the document (HEADING_NAMES; decision D40, J5): the title and the surname of its advocate general, both
-        in capitals, with the label on the surname. The person of the role joins the sheet with a name; the heading name is one more
-        value of that person. A sheet without persons has no such heading."""
+        """The heading name of the document (HEADING_NAMES; decision D40, J5; final step, item 6): the title and the surname of its
+        advocate general, both in capitals, with two pieces: the job noun of the title (HEADING_TITLE_TYPE) and the surname. The
+        person of the role joins the sheet with a name; the heading name is one more value of that person. A sheet without persons
+        has no such heading, and no more a sheet that holds the job noun or the surname in another class."""
         role, share = HEADING_NAMES.get(self.document.id, ("", 0.0))
         if self.kind != "named" or self.rng.random() >= share:
             return
@@ -3335,9 +3417,12 @@ class _Draft:
         if owner == NO_OWNER:
             return
         person = self.people[owner]
-        title, surname = HEADING_TITLES[self.lang][person.sex == "F"], person.family.upper()
-        if self.taken.get(surname.casefold(), "PERSON_NAME") == "PERSON_NAME":
-            self._commit(HEADING_TYPE, owner, Made(f"{title} {surname}", len(title) + 1, len(title) + 1 + len(surname), HEADING_FORMAT))
+        title = HEADING_TITLES[self.lang][person.sex == "F"]
+        text = f"{title} {person.family.upper()}"
+        parts = (makers.Part(0, len(_title_noun(title)), taxonomy.ENTITY[HEADING_TITLE_TYPE].label_class, HEADING_TITLE_TYPE),
+                 makers.Part(len(title) + 1, len(text), taxonomy.ENTITY[HEADING_TYPE].label_class, HEADING_TYPE))
+        if all(self.taken.get(text[part.start:part.end].casefold(), part.label_class) == part.label_class for part in parts):
+            self._commit(HEADING_TYPE, owner, Made(text, len(title) + 1, len(text), HEADING_FORMAT, parts=parts))
 
     def _citations(self) -> None:
         """The citations of court decisions of a document type that holds several (CITATION_COUNTS): values of CITATION_TYPE until the
@@ -3731,6 +3816,24 @@ class _Draft:
                 self._commit(registry_finance.HEAD_REFERENCE_TYPE, None, made)
                 self.head.append(self.values[-1])
 
+    def add_swift_header(self) -> None:
+        """The line of blocks 1 and 2 of a SWIFT message (registry_finance.swift_header; item M1 of batch 5): the first value of the
+        sheet of an MT103 and of an MT940, a labelled value under the tag "{1:" that the writer copies whole. Its two pieces are
+        the bank codes of the sender and of the receiver. The line is made again while one of its codes stands inside a string of
+        the sheet (a code of 11 characters of the same bank): each code of the header is a string of its own. It is made
+        KIND_TRIES times at most: a maker that gives no line with two codes of its own stops the build with an error."""
+        if self.document.id not in registry_finance.SWIFT_HEADERS:
+            return
+        context = Context(self.lang, self.country, self.layout, self.people[0], self.pools, self.today, self.made[0], document_type=self.document.id)
+        for _ in range(KIND_TRIES):
+            made = registry_finance.swift_header(self.rng, context)
+            if not any(made.text[part.start:part.end].casefold() in held for part in made.parts for held in self.taken):
+                break
+        else:
+            raise RuntimeError(f"{self.document.id}: no header line of {KIND_TRIES} has two bank codes of its own")
+        self._commit(registry_finance.SWIFT_HEADER_TYPE, None, made)
+        self.values.insert(0, self.values.pop())
+
     def in_place_values(self) -> list[_Value]:
         """The values of the sheet that can stand in the place of their name (decision D40 N2): on a layout of running text the numbers of
         IN_PLACE_CLASSES that the writer writes as one bare string (no carrier phrase, one line), when the sheet holds 1 to
@@ -3873,8 +3976,8 @@ class _Draft:
             if item.label:
                 records[item.row].append((of_label[item.label], wide_render.Field(item.label, item.text)))
         for column, label, cells in self.plain:
-            for row in rows:
-                records[row].append((of_label[label], _PlainField(label, cells[row], column.labels[common.ENGLISH])))
+            for place, row in enumerate(rows):  # the cells in the order of the records of the block: a counter runs on after the rows are in the order of time
+                records[row].append((of_label[label], _PlainField(label, cells[place], column.labels[common.ENGLISH])))
         ordered = [[field for _, field in sorted(records[row], key=lambda placed: placed[0])] for row in rows]
         text, pieces = wide_render.render(self.rng, self.layout, ordered, self.lang, tuple(elements) if elements else None, self.key_language)
         return Block("B1", self.layout, text, [piece for piece in pieces if piece.label_class != PLAIN_CELL],
@@ -3924,8 +4027,9 @@ class _Draft:
         if stage == "writer" and self.document.id in SYNTAX_FILES:
             return []
         labelled = [value for value in sheet_values if value.pieces]
-        classes = {piece.label_class for value in labelled for piece in value.pieces}
-        shapes_only = all(taxonomy.ENTITY[piece.entity_type].evidence == "shape" for value in labelled for piece in value.pieces)
+        pieces = [piece for value in labelled for piece in value.pieces if not _is_heading_title(value, piece)]  # the title of a heading is no value that a variation can use
+        classes = {piece.label_class for piece in pieces}
+        shapes_only = all(taxonomy.ENTITY[piece.entity_type].evidence == "shape" for piece in pieces)
         written = sum(1 for value in labelled if value.block is None and not value.insert)
         own_table = self.layout in TABLE_LAYOUTS and written >= TABLE_VARIATION_VALUES
         bare_numbers = [value for value in labelled if value.pieces[0].label_class in BARE_NUMBER_CLASSES and taxonomy.ENTITY[value.entity_type].evidence == "shape"]
@@ -3934,7 +4038,7 @@ class _Draft:
             "table_without_header": own_table and any(value.block is None and not value.insert for value in bare_numbers),
             "far_from_cue": words >= FAR_FROM_CUE_WORDS, IN_PLACE_VARIATION: False,
             "no_cue_bare_value": self.bare and 1 <= len(labelled) <= BARE_VALUES[self.layout] and bool(bare_numbers),
-            "speech_recognition_style": self.layout in SPEECH_LAYOUTS and self.document.id not in PRINTED_ROWS and not self.names & name_words,
+            "speech_recognition_style": self.layout in SPEECH_LAYOUTS and self.document.id not in PRINTED_ROWS | PRINTED_CARDS and not self.names & name_words,
             "sensitive_term_without_person": True,
             "zero_width_or_homoglyph": self.layout not in SYNTAX_LINE_LAYOUTS and self.document.id not in SYNTAX_FILES,
             **{variation: self.layout in PROSE_LAYOUTS for variation in TEXT_ONLY_VARIATIONS},
@@ -3971,7 +4075,7 @@ class _Draft:
             topic += numbers
         if self.layout not in REGISTER_LAYOUTS:
             return topic
-        loose = (self.layout in LOOSE_REGISTER_LAYOUTS or self.document.domain in PRIVATE_DOMAINS) and self.document.id not in PRINTED_ROWS
+        loose = (self.layout in LOOSE_REGISTER_LAYOUTS or self.document.domain in PRIVATE_DOMAINS) and self.document.id not in PRINTED_ROWS | PRINTED_CARDS
         return f"{topic} Register: {self.rng.choice(REGISTERS if loose else REGISTERS[:2])}."
 
     def _roles(self) -> list[str]:
@@ -4009,7 +4113,10 @@ class _Draft:
                 cue = LABEL_HINT.sub("", cue).strip() if entity_type.evidence == "cue" else ""
             if any(value is placed for placed in self.in_place):
                 cue = ""  # the number stands where the word that names it would stand (D40 N2)
-            values.append(SheetValue(f"V{len(values) + 1}", value.type_id, entity_type.name, made.value if in_block else made.text, pieces, entity_type.match,
+            # The form of payment of a reservation (final step, item 5: "CC<scheme><number>/<MMYY>") has its labels only inside a copy of
+            # the whole text: the four digits of its expiry date at another place (a flight time) are no expiry date.
+            match = "placed_occurrence" if made.format == registry_finance.FOP_CARD_FORMAT else entity_type.match
+            values.append(SheetValue(f"V{len(values) + 1}", value.type_id, entity_type.name, made.value if in_block else made.text, pieces, match,
                                      made.format, cue, list(value.forms), made.insert and not in_block, "B1" if in_block else None,
                                      number.get(value.owner)))
         for item in self.items:
@@ -4310,6 +4417,7 @@ def _sheet(rng: random.Random, sheet_id: str, quota: Quota, pools: dict[str, dic
             draft.add_twins()
             draft.add_message_numbers()
             draft.add_head_references()
+            draft.add_swift_header()
             sheet = draft.sheet(sheet_id, name_words)
             quota.count_sheet(sheet)
             if bare:

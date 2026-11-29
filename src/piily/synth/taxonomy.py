@@ -112,11 +112,14 @@ Rules that hold for all classes:
   about a third person. A group, a generic class
   (patients with diabetes), a requirement, a question, a hypothesis, an instruction or a warning (return if
   chest pain occurs) has no label. (2) A sensitive term is labelled also when the text denies, suspects or
-  dates it for that person (denies chest pain, HIV negative, rule out pneumonia, no convictions): the span is
+  dates it for that person (denies chest pain, HIV negative, rule out pneumonia): the span is
   the term or the status phrase, never the negation word alone. In a field whose value says that a record is
   empty (none, keine, néant, aucun, nessuno, ninguno, nenhum), the status phrase runs from the term in the
-  field name to that word, as one span (casier judiciaire : néant; Vorstrafen: keine; Allergies: none); where
-  the word stands alone in its line or its table cell, it has no label. A "no" or a ticked "no" box after a
+  field name to that word, as one span (Allergies: none); where
+  the word stands alone in its line or its table cell, it has no label. A criminal record is the exception,
+  stated or denied: the span is the record or offence term alone, and the negation, the verb and the empty
+  word stay outside (no convictions: the span is convictions; casier judiciaire : néant: the span is casier
+  judiciaire; Vorstrafen: keine: the span is Vorstrafen). A "no" or a ticked "no" box after a
   named fact denies the fact: the span is the term, and the "no" and the boxes stay outside (Diabetes: [ ] yes
   [x] no). A fact about a relative is labelled when the relative is one individual (mother had breast
   cancer). An empty answer (--, N/A, a line where no box is ticked) has no label.
@@ -453,7 +456,9 @@ CLASSES = [
                "Immigration number of a person: visa, residence-permit, foreigner-register, asylum or immigration-file number.",
                "Not the immigration status in words (NATIONALITY), not a passport number (PASSPORT_NUMBER)."),
     LabelClass("PROFESSIONAL_LICENCE", "direct", "ID_NUMBER", "closed", "registration",
-               "Registration or licence number of a named professional: doctor, nurse, lawyer, notary, researcher, tradesman.",
+               "Registration or licence number of a named professional: doctor, nurse, lawyer, notary, researcher, tradesman. The ORCID iD of a "
+               "researcher is in this class in both forms, the 16 characters and the link (https://orcid.org/0000-0003-5722-7508: one span over the whole "
+               "link): the class follows the number scheme.",
                "Not a software licence key (API_KEY_TOKEN), not a product certificate (ISO 9001, CE), not a company register number (COMPANY_ID), "
                "not the number of a deed (CASE_NUMBER)."),
     LabelClass("VEHICLE_ID", "direct", "ID_NUMBER", "closed", "registration",
@@ -464,7 +469,8 @@ CLASSES = [
                "Number an organisation gives to a person it serves, registers or holds: customer, member, subscriber, policyholder, claimant, "
                "prisoner, study participant, account or user id. The id of a record, a profile or an account of a person is CUSTOMER_ID in every "
                "shape, also as a UUID or a hash-like string, when the field or the path names the person (user_id, member, /users/<uuid>), and also "
-               "when the text calls it 'reference number'.",
+               "when the text calls it 'reference number'. The account or service number of a utility is CUSTOMER_ID also under a supply label "
+               "(N.º de suministro) in a country with no national supply-point code.",
                "The key of a row in a table of persons is CUSTOMER_ID when its column or field names the person (id_cliente, customer_id, user_id, "
                "member_no: 1041); a bare row key or a counter (id, #, No., pos: 1, 2, 3) has no label. A request, trace, build, tenant, conversation "
                "or envelope id has no label in every shape, and a UUID without a field name has no label. In a health record the id of the patient "
@@ -476,10 +482,11 @@ CLASSES = [
                "Not a customer number (CUSTOMER_ID), not a course, room or cost-centre code. One class because 'matricule', 'matricola' and "
                "'matrícula' name both the staff and the student number."),
     LabelClass("PROPERTY_ID", "direct", "OTHER", "closed", "registration",
-               "Identifier of a home or registered property that leads to a household or an owner: energy supply point, meter, land parcel, title, "
-               "pet microchip, firearm.",
+               "Identifier of a home or registered property that leads to a household or an owner: the national code of an energy supply point (CUPS, "
+               "PDL, POD, MPAN), meter, land parcel, title, pet microchip, firearm.",
                "Not a postal address (STREET_ADDRESS), not a customer or contract number (CUSTOMER_ID), not a vehicle (VEHICLE_ID), not a meter "
-               "reading."),
+               "reading. In a country with no national supply-point code, the number under a supply label (N.º de suministro) is the account or service "
+               "number of the utility (CUSTOMER_ID): the class follows the number scheme, never the cue word."),
     LabelClass("BANK_ACCOUNT", "direct", "FINANCIAL", "closed", "financial",
                "Bank, securities or pension account: IBAN, domestic account number with its bank code, CLABE, CBU, instant-payment alias, and the "
                "number of a loan, mortgage or credit agreement of a person. The account of a company in an invoice footer is labelled too. A US "
@@ -514,7 +521,8 @@ CLASSES = [
     LabelClass("PROFILE_URL", "direct", "URL", "closed", "online",
                "URL that points to one person: social profile, personal page, payment or booking page, or a link whose path or query holds the "
                "person's name or user id. One span over the whole URL; the identifier inside gets no second label.",
-               "Not a company, product or documentation URL (URL), not the secret part of a link (API_KEY_TOKEN), not a bare handle (USERNAME)."),
+               "Not a company, product or documentation URL (URL), not the secret part of a link (API_KEY_TOKEN), not a bare handle (USERNAME). Not an "
+               "ORCID iD written as a link (https://orcid.org/0000-0003-5722-7508 is PROFESSIONAL_LICENCE: the number scheme decides)."),
     LabelClass("IP_ADDRESS", "direct", "IP_ADDRESS", "closed", "online",
                "Every valid IPv4 or IPv6 address written in address syntax, in every kind of document, also in an indicator list and in a "
                "documentation range. The span is the address alone: a port (:8443), a prefix length (/24), a zone index (%eth0) and the square "
@@ -593,12 +601,16 @@ CLASSES = [
                "Occupation, job title, employment status or work-record fact of a specific person; parental leave and a sanction by the employer "
                "(warning, suspension) are work-record facts. Labelled only when the text states the job as an attribute of a person: in a field "
                "(Beruf: Elektriker), also the field of a staff member that gives no name (Worker: Social worker), in apposition to a name (Anna "
-               "Keller, Sachbearbeiterin), after a verb of being or working (she works as a nurse, il est plombier), in a signature line, under a "
+               "Keller, Sachbearbeiterin), written in full right before a name, also in a heading in capitals (der Generalanwalt Jonas Brandt; "
+               "OPINION OF ADVOCATE GENERAL BELL), after a verb of being or working "
+               "(she works as a nurse, il est plombier), in a signature line, under a "
                "name or alone, or in a field or a note line that describes the person by the job (on call: engenheira de 40 anos). The span is the job title alone: a field of work that is part of the title stays inside (chef de "
                "projet, head of sales), the employer or the kind of employer after it stays outside (coordinadora de una academia de idiomas: the "
                "span is coordinadora).",
                "Not a noun that stands in place of a person (the nurse called, mon médecin, der Sachbearbeiter, une infirmière de 41 ans a appelé: "
-               "only the age has a label), a title before a name (Dr., Prof., Me, Ing.), a job title in an advert, a policy or an org chart without "
+               "only the age has a label), a short title or a form of address before a name (Dr., Prof., Me, Ing., Avv., Herr, Mme, Sr.), "
+               "Doctor, Professor and Maître written in full before a name in the forms of every language (le docteur Lefèvre), a job title in an advert, a "
+               "policy or an org chart without "
                "a person, a surname that is a job word, the employer (ORGANIZATION), a degree (EDUCATION)."),
     LabelClass("EDUCATION", "sensitive", "OTHER", "annotated", "demographic",
                "Education of a person: degree, school level, class, grade or mark.",
@@ -644,13 +656,19 @@ CLASSES = [
                "Not gender (GENDER), not marital status (MARITAL_STATUS), not a general text about the topic, not 'straight' as an ordinary word, "
                "not the surname Gay. Implied facts ('her wife', a medication) have no span."),
     LabelClass("CRIMINAL_RECORD", "sensitive", "OTHER", "annotated", "special_category",
-               "Offence, charge, conviction, sentence or criminal-record status of a person, also the status 'no convictions'. Also: a proceeding or "
+               "Offence, charge, conviction, sentence or criminal-record status of a person. Also: a proceeding or "
                "a sanction of an authority against a person that is no conviction (deportation order, licence withdrawal), a security or supervision "
                "measure (electronic tag, restraining order), a stated suspicion, an investigation or a watch-list hit, a traffic offence with points "
                "or a driving ban, the stated fact that a specific person is or was the victim of an offence against the person (violence, sexual "
                "offence, abuse, trafficking, stalking), and the status of a protected witness or informant. For a victim the span is the status "
-               "words with the offence (victim of domestic violence). A conviction that the text denies with a verb: the span is the term, and the "
-               "negation and the verb stay outside (n'a jamais été condamné: the span is condamné).",
+               "words with the offence (victim of domestic violence). One end rule for every record statement, stated or denied: the span is the record "
+               "or offence term with its own adjectives, and the negation, the verb, the time words (previos, anteriores) and a field name that is not the "
+               "term stay outside (n'a jamais été [condamné]; no [convictions]; keine [Vorstrafen]; sin [antecedentes penales] previos), except a field "
+               "of licence points or of a driving ban with a count or a length, which is one span with its field name ([Punkte in Flensburg: 5]; "
+               "[Permis de conduire : suspendu 6 mois]). A record that the "
+               "text says is empty keeps its span, on the term alone ([casier judiciaire] : néant). A sentence is one span with all its parts where they "
+               "stand together, not its first part alone ([three years' imprisonment, 18 months of it suspended]). A measure is a span also where the text "
+               "only proposes it or names it in passing (the report recommends a [community order]).",
                "Not an offence described in law text or statistics. A property offence that the person suffered, reported or saw has no label "
                "(victim of fraud, reported a theft, was scammed). No label: a fine or a surcharge as an amount (AMOUNT), a parking fine, a bare 'no "
                "hit' of a screening, the politically-exposed-person flag (a public role). A sanction by the employer (warning, suspension, "
@@ -678,13 +696,16 @@ CLASSES = [
                "named only by its function (Security Operations Center, IT-Helpdesk, Dipartimento di Economia, Department of Surgery) and a kind of "
                "body written with general words only (the district court, das Gesundheitsamt, la mairie, City General Hospital, Juzgado de Primera "
                "Instancia e Instrucción, Kantonspolizei) have no label, also in capitals in a letterhead, as the sender of the document and as the "
-               "value of a company field."),
+               "value of a company field. The court in the citation of a decision has no label, also the one supreme court of a country (BGH, "
+               "Urteil vom 12. März 2019; Cass. 1re civ., 12 mars 2019)."),
     LabelClass("LOCATION", "context", "LOCATION", "annotated", "context",
                "Place written without a street that is smaller than a first-level region: town, district, county, département, quarter, and named "
                "places without staff (station, airport, port, park, square, bridge, monument, stadium, mountain, river, lake). Every place that the "
                "text names as a place is labelled: also once and in passing, in a news text, in a heading and in the name of a field (address in "
                "Medellín).",
                "A country, a first-level region (state, province, canton, Land, region, comunidad autónoma) and a larger area are REGION_OR_COUNTRY. "
+               "The letter code in the region field or the region slot of an address is REGION_OR_COUNTRY too, also where it names a unit below the first "
+               "level (the province code of an Italian address: Rimini;RN;47921). "
                "A name that is both a town and a region (Berlin, Genève, New York, Luxembourg) is LOCATION unless the text marks the region. A place "
                "after a birth cue is PLACE_OF_BIRTH. Not a street-level address (STREET_ADDRESS), not a postal code (POSTAL_CODE), not coordinates "
                "(GEO_COORDINATES), not a named body with staff (ORGANIZATION), not a place name inside an organisation name."),
@@ -722,11 +743,13 @@ CLASSES = [
     LabelClass("REFERENCE_NUMBER", "context", "OTHER", "closed", "context",
                "Reference of a transaction, not of a person: order, invoice, ticket, tracking, payment or mandate reference, meeting id, the booking "
                "of a restaurant, a doctor or an event, the reference of a bank message (field ':20:' of a SWIFT message; MsgId, PmtInfId and "
-               "EndToEndId of an ISO 20022 file).",
+               "EndToEndId of an ISO 20022 file). A '#' printed in front of a ticket number is part of the number and is inside the span (ticket #482913: "
+               "the span is #482913).",
                "The id of a record, a profile or an account of a person is CUSTOMER_ID in every shape, also when the text calls it 'reference "
                "number'; the sheet knows which one it made. The reference of a flight, rail, bus, hotel or rental booking of a traveller is "
                "TRAVEL_BOOKING_REFERENCE. Not a court or claim file (CASE_NUMBER). No label: a request, trace, build, tenant or conversation id, a "
-               "hash, a UUID without a field name, an article, SKU, model or build number. Not a booking PIN (PIN_OR_CODE)."),
+               "hash, a UUID without a field name, an article, SKU, model or build number. A sequence or record number of a file or a table (Seq. no. "
+               "000412) is a counter and has no label. Not a booking PIN (PIN_OR_CODE)."),
     LabelClass("CASE_NUMBER", "context", "OTHER", "closed", "context",
                "Number of a case, file or deed: court case, police report, insurance claim (also the claim of a health insurer), authority file, "
                "penalty notice, notarial deed.",
@@ -780,8 +803,9 @@ CLASSES = [
                + HEALTH_COMMON),
     LabelClass("MEDICAL_TEST_RESULT", "sensitive", "OTHER", "annotated", "special_category",
                "Test, vital sign or score of a specific person with its value and unit, and the blood type: lab value, blood pressure, a BMI or "
-               "another score with a value (HbA1c 8.1 %; TA 140/90; BMI 31,4; PHQ-9 score 17; blood type A+). One span over the name of the test, "
-               "the value and the unit when they stand together.",
+               "another score with a value (HbA1c 8.1 %; TA 140/90; BMI 31,4; PHQ-9 score 17). One span over the name of the test, "
+               "the value and the unit when they stand together. The blood type is the one exception: the span is the value alone, and the cue word stays "
+               "outside the span (blood type [A+]; Blutgruppe: [0 negativ]).",
                "A test named without a value is MEDICAL_PROCEDURE; a result in words (elevated troponin) is HEALTH_CONDITION; a test code (LOINC) is "
                "MEDICAL_CODE; a genotype is GENETIC_DATA. Weight and height stay PHYSICAL_DESCRIPTION. The reference range next to the value has no "
                "label. Not a grade (A+), a battery size (AA), a price or a ratio. "
@@ -855,8 +879,10 @@ CLASSES = [
     LabelClass("REGION_OR_COUNTRY", "context", "LOCATION", "annotated", "context",
                "Country, first-level region of a country (state, province, canton, Land, region, comunidad autónoma) or larger area (continent, "
                "European Union, Schengen area, Benelux, Mercosur), written as a place; also their codes in the region or country field of an address "
-               "(QC, NSW, FRA). Every country, region or area that the text names is labelled, also once and in passing.",
-               "What is smaller is LOCATION: town, district, county, département, quarter and named places without staff. A name that is both a town "
+               "(QC, NSW, FRA), and the letter code that an address writes in its region field or slot for a unit below the first level (the province "
+               "code of an Italian address: RN, BG). Every country, region or area that the text names is labelled, also once and in passing.",
+               "What is smaller is LOCATION: town, district, county, département, quarter and named places without staff. The one exception is the "
+               "letter code in the region field or slot of an address (RN in 47921 Rimini RN): the slot decides. A name that is both a town "
                "and a region (Berlin, Genève, New York, Luxembourg) is LOCATION unless the text marks the region (the state of New York, Land "
                "Berlin). After a birth cue it is PLACE_OF_BIRTH. Not a nationality or a country adjective (NATIONALITY, or no label for food, "
                "companies and laws), not a country inside the name of a body (ORGANIZATION), not a body of an area (European Commission: "
@@ -1234,7 +1260,7 @@ ENTITY_TYPES = [
                ("4 digits: 1070", "with country prefix: A-5020"), cues=("PLZ",), lookalikes=("years", "PINs", "KG numbers"),
                notes="Pool: a real code of a place in the place pool.", match="placed_occurrence"),
     EntityType("postal_code_it", "POSTAL_CODE", "Italian CAP", ("IT",), "pool",
-               ("5 digits: 00184", "with its town (town and province are LOCATION): [24121] Bergamo BG"), cues=("CAP",), lookalikes=("5-digit protocol numbers", "amounts"),
+               ("5 digits: 00184", "with its town (the town is LOCATION, the province code is REGION_OR_COUNTRY): [24121] Bergamo BG"), cues=("CAP",), lookalikes=("5-digit protocol numbers", "amounts"),
                notes="Pool: a real code of a place in the place pool.", match="placed_occurrence"),
     EntityType("postal_code_pt", "POSTAL_CODE", "Portuguese código postal", ("PT",), "pool",
                ("4 + 3 digits: 1250-096",), cues=("código postal, CP",), lookalikes=("date fragments", "lot codes", "old number plates"),
@@ -2108,7 +2134,9 @@ ENTITY_TYPES = [
     EntityType("orcid_id", "PROFESSIONAL_LICENCE", "ORCID iD of a researcher", ALL, "sheet",
                ("16 characters in 4 groups: 0000-0003-5722-7508", "as URL: https://orcid.org/0000-0003-5722-7508"),
                check_rule="ISO 7064 MOD 11-2 over the first 15 digits: total = (total + digit) x 2 for each digit; check = (12 - total mod 11) mod 11; 10 is X",
-               cues=("ORCID, ORCID iD",), lookalikes=("ISNI of an organisation (same shape)", "card numbers written with hyphens"), evidence="shape"),
+               cues=("ORCID, ORCID iD",), lookalikes=("ISNI of an organisation (same shape)", "card numbers written with hyphens"),
+               notes="Written as a URL the iD keeps this class and the whole URL is the span: the class follows the number scheme (not PROFILE_URL).",
+               evidence="shape"),
     EntityType("au_hpi_i", "PROFESSIONAL_LICENCE", "Australian Healthcare Provider Identifier of a clinician (HPI-I)", ("AU",), "sheet",
                ("16 digits starting 800361: 8003 6148 2917 5601",), check_rule="Luhn",
                cues=("HPI-I",), lookalikes=("payment card numbers (16 digits, Luhn)", "HPI-O of an organisation (800362)"),
@@ -2278,8 +2306,8 @@ ENTITY_TYPES = [
                 "BR unidade consumidora (UNVERIFIED): UC [48291756]", "AR NIS (UNVERIFIED): NIS [4829175]", "CO número de contrato (UNVERIFIED): 48291756"),
                check_rule="none",
                cues=("account number, contract account, customer number, référence client, n° de contrat, Vertragskonto, Vertragsnummer, codice contratto, "
-                     "número de contrato, número de servicio, n.º de conta",),
-               lookalikes=("meter numbers (PROPERTY_ID)", "invoice numbers", "payment references"),
+                     "número de contrato, número de servicio, n.º de suministro, n.º de conta",),
+               lookalikes=("meter numbers and national supply-point codes (PROPERTY_ID)", "invoice numbers", "payment references"),
                notes="Sources: the meter reading form of britishgas.co.uk (the customer number starts with 85, then ten digits) and Mexican press guides "
                      "to the CFE bill (Xataka México, Luz Noticias: número de servicio of 12 digits, also named RPU). No source was found for the account "
                      "numbers of the other countries: the formats that name a language are plain shapes without a provider."),
@@ -2468,6 +2496,7 @@ ENTITY_TYPES = [
     # ================= PAYMENT_CARD =================
     EntityType("payment_card_number", "PAYMENT_CARD", "Payment card number (PAN)", ALL, "sheet",
                ("Visa, 16 digits: 4200 2977 2769 3105", "Mastercard: 5298 0274 0859 4110", "Amex, 15 digits shown 4-6-5: 3784 278534 94457", "unbroken: 4200297727693105",
+                "form of payment of a reservation: CCVI[4200297727693105]/[0929]",
                 "Discover: 6011 9754 3231 9488", "Maestro: 6759 9603 0824 6284", "JCB: 3528 1948 2199 3514", "UnionPay: 6225 8190 9378 6571",
                 "Elo (BR): 6362 9783 0166 1316", "Hipercard (BR): 6062 8286 0913 9098", "Carnet (MX): 5062 2175 7491 1867"),
                check_rule="Luhn: from the right, double every second digit, add the digits of the products, total mod 10 = 0. Prefixes: Visa 4; Mastercard 51-55 and "
@@ -2686,7 +2715,8 @@ ENTITY_TYPES = [
                 "Facebook: https://www.facebook.com/profile.php?id=100004417882311", "Xing (DE, AT, CH): https://www.xing.com/profile/Lukas_Schmidt"),
                check_rule="per-site handle alphabet and length",
                cues=("LinkedIn, profile, profil, perfil, Profil, profilo, find me on, suivez-moi, sígueme",),
-               lookalikes=("company pages (linkedin.com/company/acme)", "repository URLs (github.com/org/repo)", "share and post links", "site home pages"),
+               lookalikes=("company pages (linkedin.com/company/acme)", "repository URLs (github.com/org/repo)", "share and post links", "site home pages",
+                           "an ORCID link (orcid_id: PROFESSIONAL_LICENCE)"),
                notes="Sheet: code builds the URL from the user name of the sheet person. The whole URL is one span.", evidence="shape"),
     EntityType("personal_page_url", "PROFILE_URL", "Personal website or page of one person", ALL, "sheet",
                ("personal domain: https://www.ginevra-bellandi.example", "staff page: https://uni-musterstadt.example/staff/j.schneider",
@@ -3364,12 +3394,12 @@ ENTITY_TYPES = [
                            "a sanction by the employer (a warning, a suspension: OCCUPATION)"),
                notes="Pool: offence names per legal system and language. The span is the offence term alone.", match="placed_occurrence"),
     EntityType("conviction_or_sentence", "CRIMINAL_RECORD", "Conviction, sentence or criminal-record status of a person", ALL, "annotator",
-               ("en: convicted of [fraud] in 2019", "en: [18 months suspended]", "fr: [casier judiciaire : néant]", "de: [vorbestraft] wegen [Betrugs]",
-                "es: [sin antecedentes penales]"),
+               ("en: convicted of [fraud] in 2019", "en: [18 months suspended]", "fr: [casier judiciaire] : néant", "de: [vorbestraft] wegen [Betrugs]",
+                "es: sin [antecedentes penales]"),
                cues=("convicted, sentenced, condamné, casier judiciaire, verurteilt, Vorstrafe, Führungszeugnis, condenado, antecedentes penales, condannato, casellario, DBS check",),
                lookalikes=("sentencing rules in law text",),
                notes="Annotator: sentences and record statements are free phrases with dates and durations inside; a pool cannot cover them. The status "
-                     "'no convictions' is labelled: it is a record status (rule 2 of the sensitive classes)."),
+                     "'no convictions' is labelled on its term (convictions): it is a record status (rule 2 of the sensitive classes)."),
     # ================= MARITAL_STATUS =================
     EntityType("marital_status", "MARITAL_STATUS", "Marital status of a person", ALL, "pool",
                ("en: marital status: [married]", "fr: situation familiale : [pacsé]", "de: Familienstand: [verwitwet]", "es: estado civil: [soltera]",
@@ -3395,7 +3425,9 @@ ENTITY_TYPES = [
                ("en: works as a [senior nurse]", "fr: Camille Moreau, [chef de projet]", "de: Beruf: [Sachbearbeiterin]", "es: es [abogada]", "it: professione: [idraulico]",
                 "pt: profissão: [motorista]"),
                cues=("works as, position, title, profession, poste, puesto, cargo, Beruf, Stelle, professione, profissão",),
-               lookalikes=("a role noun in place of a person (the nurse called, mon médecin, der Techniker)", "a title before a name (Dr., Prof., Me, Ing., Avv.)",
+               lookalikes=("a role noun in place of a person (the nurse called, mon médecin, der Techniker)",
+                           ("a short title or a form of address before a name (Dr., Prof., Me, Ing., Avv., Herr, Mme, Sr.), and Doctor, Professor and Maître "
+                            "in full (le docteur Lefèvre)"),
                            "job titles in an advert or an org chart without a person", "'ask a nurse'", "a surname that is a job word (Baker, Schneider, Ferrari)"),
                notes="Pool: job titles per language with feminine forms. The writer gets the job from the sheet in a field, an apposition or a 'works "
                      "as' phrase; the annotator pass covers the rest.", match="placed_occurrence"),
@@ -3647,8 +3679,7 @@ ENTITY_TYPES = [
                 "QC (UNVERIFIED): 500-17-123456-234", "BE (UNVERIFIED): RG 2023/AR/123", "CH Federal Court (UNVERIFIED): 5A_123/2023",
                 "AT (UNVERIFIED): 3 Ob 123/23x", "MX, serial/4-digit year, at some courts with the desk of the court in Roman numerals: expediente [591/2022-VII]", "ES NIG, 19 digits (UNVERIFIED): 28079 42 1 2021 0012345",
                 "EU Court of Justice (GB, IE, FR, BE, ES, DE, AT, IT, PT), C + hyphen + serial/2-digit year: C‑209/03",
-                "EU General Court (GB, IE, FR, BE, ES, DE, AT, IT, PT), T + hyphen + serial/2-digit year: T‑12/19",
-                "EU Court before 1989 (GB, IE, FR, BE, ES, DE, AT, IT, PT), serial/2-digit year: 106/77"),
+                "EU General Court (GB, IE, FR, BE, ES, DE, AT, IT, PT), T + hyphen + serial/2-digit year: T‑12/19"),
                check_rule="none",
                cues=("case no., docket, claim no., n° RG, n° de rôle, n° de parquet, Aktenzeichen, Az., Geschäftszeichen, R.G., ruolo generale, autos, procedimiento, "
                      "expediente, radicado, processo n.º",),
@@ -4634,8 +4665,10 @@ ENTITY_TYPES = [
                cues=("state, province, canton, Kanton, UF, estado, country, pays, país, Land, paese",),
                lookalikes=("two-letter codes that are words or units (IN, OR, ME, CO, PA)", "a language or a currency code in a field of its own (fr, EUR)",
                            "the code inside a postal address in one string (part of STREET_ADDRESS)"),
-               notes="Pool: the code of the first-level region of the home (never of a unit below it: an Italian province code is not made), or the ISO code of "
-                     "the country of the document. It stands only under a region or a "
+               notes="Pool: the code of the first-level region of the home (the pool makes no code of a unit below it), or the ISO code of "
+                     "the country of the document. The province code of an Italian address (RN, BG) has this type too where the maker of a "
+                     "structured address writes it in the region slot: the slot decides the class of a letter code (item S12 of batch 5, in "
+                     "place of decision 12 of gate G3). It stands only under a region or a "
                      "country field label or in the region or country slot of a structured address, never in running text.", match="placed_occurrence"),
     EntityType("case_citation", "CASE_NUMBER", "Citation of a court decision: its date, its parties and its case number", EU_LAW_COUNTRIES, "sheet",
                ("EU court (GB, IE): judgment of [14 March 2006], [Hartwell], [C‑318/04], EU:C:2006:171, paragraph 42",
@@ -4834,7 +4867,8 @@ COUNTRY_COVERAGE: dict[str, dict[str, tuple[str, ...]]] = {
         voter_number=("br_titulo_eleitor",), court_case=("br_cnj_case_number",)),
 }
 _NO_NATIONAL_ID = "No national identity number."
-_NO_SUPPLY_POINT = "No national supply-point code: the utility's own account or service number is used (utility_or_telecom_account_number)."
+_NO_SUPPLY_POINT = ("No national supply-point code: the utility's own account or service number is used (utility_or_telecom_account_number). "
+                    "It is CUSTOMER_ID also under a supply label (N.º de suministro).")
 _NO_STUDENT_ID = "No national pupil or student number in documents: each school gives its own number (student_number has no format of this country yet)."
 _NO_VOTER_NUMBER = "No national voter number: the electoral roll names the voter by name, address and a local list number."
 # (country, role) -> why the country has no number for this role. The reasons for the voter number are from memory
@@ -4964,6 +4998,11 @@ DOMAINS = [
 ]
 DOMAIN = {domain.key: domain for domain in DOMAINS}
 
+# The first sentences of the notes of an MT103 and of an MT940: the sheet gives the first line whole (makers.registry_finance.swift_header).
+# The sentences name no 'header' and no 'block': wide_sheets.LOOKALIKE_WORDS reads the notes, and these words bring look-alikes of a log.
+_SWIFT_HEADER_NOTE = ("The message starts with the line that the sheet gives whole (its text starts with {1:F01): copy it as the first line, then "
+                      "{4: opens the tagged fields. Write no other {1:, {2: or {3: group, and no bank code in a first line of your own. ")
+
 DOCUMENT_TYPES = [
     # ---- health ----
     DocumentType("health_discharge_summary", "health", "Hospital discharge summary (Arztbrief, compte rendu d'hospitalisation, lettera di dimissione, informe de alta)",
@@ -5059,7 +5098,7 @@ DOCUMENT_TYPES = [
     DocumentType("banking_swift_mt103", "banking", "SWIFT MT103 message", "fixed_width",
                  ("person_name_listed_form", "person_family_name", "postal_address_full", "address_unit", "bic_swift", "iban_other_country", "monetary_amount",
                   "company_name", "order_invoice_ticket_number", "payment_reference_structured") + _BANK,
-                 "Tagged fields (:20:, :32A:, :50K:, :59:, :70:); upper case; account after '/'. Field :32A: is one string: the value date as "
+                 _SWIFT_HEADER_NOTE + "Tagged fields (:20:, :32A:, :50K:, :59:, :70:); upper case; account after '/'. Field :32A: is one string: the value date as "
                  "YYMMDD, the currency and the amount with a decimal comma. In :50K: and :59: the account line comes first, then up to four "
                  "lines of name and address; a party can be a surname alone, and its street line can hold a flat number. The beneficiary of "
                  ":59: can be a company. Field :70: holds the remittance information: the number of the invoice or the reference of the "
@@ -5535,7 +5574,8 @@ DOCUMENT_TYPES = [
                  "UNVERIFIED layout: the IATA BCBP field widths are from memory."),
     DocumentType("travel_pnr_dump", "travel", "Reservation system PNR dump", "fixed_width",
                  ("person_name_machine_syntax", "phone_in_uri_or_app_id", "email_in_url_or_header", "date_of_birth_compact", "payment_card_number", "flight_booking_reference") + _PASSPORT,
-                 "Cryptic numbered lines: SSR DOCS, CTCE, CTCM, FOP."),
+                 "Cryptic numbered lines: SSR DOCS, CTCE, CTCM, FOP. The FOP line holds the form of payment of the sheet, copied whole, and ends "
+                 "there: nothing follows it on its line."),
     DocumentType("travel_hotel_confirmation", "travel", "Hotel booking confirmation", "email",
                  _NAME + _CONTACT + ("travel_booking_reference", "meeting_passcode", "card_last_digits", "date_event", "company_name") + _CARD, "Confirmation number with a PIN."),
     DocumentType("travel_hotel_registration", "travel", "Hotel registration card (fiche de police, Meldeschein, schedina alloggiati, parte de viajeros)", "form",
@@ -6428,10 +6468,13 @@ DOCUMENT_TYPES = [
     DocumentType("banking_mt940_statement", "banking", "SWIFT MT940 customer statement message", "fixed_width",
                  _BANK + ("iban_other_country", "bic_swift", "transaction_reference", "person_name_listed_form", "company_name", "order_invoice_ticket_number",
                           "payment_reference_structured", "monetary_amount"),
-                 "Tagged fields, one per line: :20: reference, :25: account, :28C: statement number, :60F: opening balance (C or D, date as YYMMDD, "
+                 _SWIFT_HEADER_NOTE + "Tagged fields, one per line: :20: reference, :25: account, :28C: statement number, :60F: opening balance (C or D, date as YYMMDD, "
                  "currency, amount with a decimal comma), for each movement a :61: line (value date as YYMMDD, C or D, amount, a transaction code such as "
-                 "NTRF, a reference, then // and the reference of the bank) and a :86: line of information with the other party in upper case, "
-                 ":62F: closing balance. An account string is BANK_ACCOUNT also for a company, and the statement number, the references of :61: and the "
+                 "NTRF, a reference) and a :86: line of information with the other party in upper case, "
+                 ":62F: closing balance. '//' and a reference of the bank stand only on the :61: line that takes the bank reference of the sheet, and "
+                 "no line has '//' when the sheet gives no bank reference. The reference right after the transaction code of a :61: line is NONREF, "
+                 "unless the sheet gives a reference for that line: never copy a value of :20: or :86: there, and never make a reference up. "
+                 "An account string is BANK_ACCOUNT also for a company, and the statement number, the references of :61: and the "
                  "balances are plain numbers; field list checked in one bank guide (bankrec.westpac.com.au/docs/statements/mt940), the rest from memory."),
     DocumentType("banking_bai2_file", "banking", "BAI2 balance and transaction file", "fixed_width",
                  _BANK + ("iban_other_country", "bic_swift", "transaction_reference", "person_name_listed_form", "company_name", "bank_or_insurer_name",
@@ -10162,7 +10205,8 @@ VARIATIONS = [
     Variation("sensitive_term_without_person", "A sensitive term in general text with no person behind it: a disease in a leaflet, a religion in a news article, an offence "
               "in law text, a job title in an advert, a role noun in place of a person (the nurse called). No label.", _SENSITIVE, "writer"),
     Variation("sensitive_term_denied_or_of_relative", "A sensitive term that the text denies, suspects or states about one relative: 'denies chest pain', "
-              "'rule out pneumonia', 'no convictions', 'mother had breast cancer'. Labelled; the span is the term or the status phrase.", _SENSITIVE, "writer"),
+              "'rule out pneumonia', 'no convictions', 'mother had breast cancer'. Labelled; the span is the term or the status phrase, and for a "
+              "criminal record the record or offence term alone.", _SENSITIVE, "writer"),
     Variation("name_inside_a_thing", "The name of a person inside the name of a thing. A name that commemorates someone has no PERSON_NAME label: school, "
               "hospital, street, airport, foundation, prize, law, disease, dish, product (lycée Jean-Moulin, rue Victor Hugo, Aeropuerto Adolfo Suárez); "
               "the whole name is ORGANIZATION, LOCATION or a part of the address. The name in the practice, firm or shop of that person, shown by a "

@@ -1804,23 +1804,19 @@ PLACE_CODE_TYPE = "region_or_country_code_in_address_field"
 PLACE_CODE = re.compile(r"[A-ZÄÖÜ][A-Za-zÄÖÜ]{0,2}")
 
 
-# The countries whose addresses write the letter code of a unit below the first level in the region slot: the code of the province in Italy
-# (MI, NU; AO is the code of the one province of the Valle d'Aosta). In every other country of the project a letter code of the place pool
-# names a first-level region (tests/test_makers_contact.py checks this on every place of the pools).
-SMALLER_UNIT_CODES = frozenset({"IT"})
-
-
 def _region_slot_type(value: str, country: str, lies: common.Area) -> str:
     """The entity type of the value in the region slot of a structured address (decision S05). The name of a first-level region is a
-    region_or_state (Buenos Aires, Madrid, CDMX). A short form of a first-level region is a letter code of the code type: a code by its
-    shape (SD, NSW, ANT), or an abbreviation with a full stop of the first-level region in which the home lies (Jal. for Jalisco). Every
-    other value names a unit below the first level, by its name (County Down, Co. Mayo, Burgos) or by its code (the province of an Italian
-    home: NU; the lead's decision 12 of gate G3): a district_or_county, class LOCATION, so that the unit has one class under both forms."""
+    region_or_state (Buenos Aires, Madrid, CDMX). A short form is a letter code of the code type, class REGION_OR_COUNTRY: a code by its
+    shape (SD, NSW, ANT), or an abbreviation with a full stop of the first-level region in which the home lies (Jal. for Jalisco). The
+    slot decides the class of a letter code, so the code of the province of an Italian home (NU, MI; a unit below the first level) has
+    the code type too (item S12 of batch 5, in place of the lead's decision 12 of gate G3: the class texts of LOCATION and
+    REGION_OR_COUNTRY say so). Every other value is the name of a unit below the first level (County Down, Co. Mayo, Burgos): a
+    district_or_county, class LOCATION."""
     if gazetteer.region_of(value, country):
         return "region_or_state"
-    if PLACE_CODE.fullmatch(value):
-        return "district_or_county" if country in SMALLER_UNIT_CODES else PLACE_CODE_TYPE
-    return PLACE_CODE_TYPE if "." in value and gazetteer.region_of(lies.region, country) else "district_or_county"
+    if PLACE_CODE.fullmatch(value) or "." in value and gazetteer.region_of(lies.region, country):
+        return PLACE_CODE_TYPE
+    return "district_or_county"
 
 
 # format -> (the address in the syntax of the format, the field labels of the format)
@@ -1835,8 +1831,8 @@ STRUCTURED_ADDRESSES = _known("address_structured_syntax", {
 def address_structured_syntax(rng: random.Random, context: Context) -> Made:
     """The home address of the person in the syntax of a vCard, an HL7 field or a JSON object, with one labelled piece per field: the
     street field is STREET_ADDRESS, the postal code POSTAL_CODE, the town LOCATION, the country REGION_OR_COUNTRY (its name, or its ISO code as a
-    value of the code type), and the region slot has the type of its value (_region_slot_type: REGION_OR_COUNTRY for a first-level region,
-    LOCATION for a unit below it). The separators and the empty fields have no label. Military mail has a post office in the place of a
+    value of the code type), and the region slot has the type of its value (_region_slot_type: REGION_OR_COUNTRY for a first-level region
+    and for every letter code, LOCATION for the name of a unit below the first level). The separators and the empty fields have no label. Military mail has a post office in the place of a
     town: it is not made."""
     common.one_postal_address("address_structured_syntax", context)
     way, home = Way(rng, context, "address_structured_syntax"), common.home(context)

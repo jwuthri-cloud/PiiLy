@@ -39,8 +39,12 @@ MIN_OPEN_SET = 150
 # terms; the list of genetic_finding keeps two of its six strata; the list of therapy_or_care_service gave psychotherapy, psychological care
 # and addiction services (the fix round of wave 2 took the methods and the settings of a psychotherapy out: 131 values are left in Spanish).
 # The lead's decision B9 took the contraceptive devices out of the list of medical_device_or_implant: 146 values are left in Spanish.
-SMALLER_OPEN_SETS = {"mental_health_condition": 110, "disability_or_impairment": 115, "genetic_finding": 45, "therapy_or_care_service": 130,
-                     "medical_device_or_implant": 145}
+# Item S11 of batch 5 put the cue noun of an allergy outside the piece: "alergia al gluten" and "gluten" were two values and are one now (the
+# allergen). 145 allergens are left in Italian and in Portuguese, 148 in Spanish: the number of different allergens did not change.
+# Item 7 of the final step took the bare aids and the needs of care out of the list of disability_or_impairment (the list of
+# medical_device_or_implant holds the aids): 112 values are left in English and 115 in German, from 131 and 135.
+SMALLER_OPEN_SETS = {"mental_health_condition": 110, "disability_or_impairment": 112, "genetic_finding": 45, "therapy_or_care_service": 130,
+                     "medical_device_or_implant": 145, "allergy_or_intolerance": 145}
 # The new lists that are open sets, with the least number of different values of one language.
 NEW_OPEN_SETS = {"tobacco_use": 60, "alcohol_use": 60, "drug_use": 60, "substance_use_treatment": 55, "psychotherapy_or_psychiatric_care": 65,
                  "self_harm_or_suicidality": 40, "gene_variant_hgvs": 55, "sti_or_hiv_status": 40, "contraception_or_fertility_treatment": 50}
@@ -2157,8 +2161,9 @@ def test_the_phrases_of_a_region_that_is_also_a_town():
 
 def test_the_parts_of_a_structured_address_have_the_classes_of_their_fields():
     """The class text of STREET_ADDRESS: in split fields the street is STREET_ADDRESS, the code POSTAL_CODE, the town LOCATION, the region and
-    the country REGION_OR_COUNTRY. Decision 12 of gate G3: the region slot of an Italian address holds the code of the province, a unit below
-    the first level, so that code is LOCATION as the town is (makers/contact.py; before: REGION_OR_COUNTRY)."""
+    the country REGION_OR_COUNTRY. Item S12 of batch 5, in place of decision 12 of gate G3: the region slot of an Italian address holds the code
+    of the province, a unit below the first level, and that code has the class of its slot: REGION_OR_COUNTRY under the code type
+    (makers/contact.py; before: a district_or_county, class LOCATION, as the town)."""
     rng, seen, province_codes = random.Random("parts"), Counter(), 0
     for country in ("US", "IT", "DE", "BR"):
         for _ in range(60):
@@ -2171,14 +2176,14 @@ def test_the_parts_of_a_structured_address_have_the_classes_of_their_fields():
             for part in made.parts:
                 piece = made.text[part.start:part.end]
                 seen[part.label_class] += 1
-                if part.label_class == "LOCATION" and country == "IT" and part.entity_type == "district_or_county":
-                    assert piece.casefold() == home.place["region"].casefold() and wide_pools.PLACE_CODE.fullmatch(home.place["region"]), made
-                    province_codes += 1
-                elif part.label_class == "LOCATION":
+                if part.label_class == "LOCATION":
                     assert piece.casefold() == home.place["city"].casefold() and part.entity_type == "city", made
                 if part.label_class == "POSTAL_CODE":
                     assert piece == home.postcode, made
-                if part.label_class == "REGION_OR_COUNTRY" and country == "IT":  # the country: its name, or its code under the code type
+                if part.label_class == "REGION_OR_COUNTRY" and country == "IT" and piece.casefold() == home.place["region"].casefold():
+                    assert part.entity_type == CODE_TYPE and wide_pools.PLACE_CODE.fullmatch(home.place["region"]), made
+                    province_codes += 1
+                elif part.label_class == "REGION_OR_COUNTRY" and country == "IT":  # the country: its name, or its code under the code type
                     assert piece.casefold() in {name.casefold() for name in common.COUNTRY_NAMES["IT"]}, made
     assert set(seen) == {"STREET_ADDRESS", "POSTAL_CODE", "LOCATION", "REGION_OR_COUNTRY"} and province_codes >= 20, (seen, province_codes)
 
@@ -2500,3 +2505,479 @@ def test_the_review_tables_hold_no_key_twice():
     assert {"Superior Court of Justice", "Ontario Works"} <= wide_pools.REVIEWED_OUT["CA", "public_body_name"]
     assert {"EHCP", "reader"} <= wide_pools.REVIEWED_OUT["en", "special_needs_plan_or_accommodation"]
     assert {"CAMHS", "intensive outpatient program"} <= wide_pools.REVIEWED_OUT["US", "psychotherapy_or_psychiatric_care"]
+
+
+# Item S11 of batch 5: the labelled piece of a list entry of an annotated class is the term alone, as the find prompt of the annotator pass asks.
+ANNOTATED_LISTS = [pool.type_id for pool in wide_pools.POOLS if pool.kind == "placed"
+                   and taxonomy.CLASS[taxonomy.ENTITY[pool.type_id].label_class].completion == "annotated"]
+
+
+def pieces_of(scope: str) -> list[tuple[str, str]]:
+    """(list id, piece) of every value and of every span of a carrier of the placed lists of the annotated classes in the file of a scope."""
+    lists = json.loads(pooled.scope_file(scope).read_text())["lists"]
+    return [(list_id, piece) for list_id in ANNOTATED_LISTS if list_id in lists for entry in lists[list_id]["entries"]
+            for piece in (entry["value"], *(carrier["text"][carrier["text"].index("[") + 1:carrier["text"].index("]")] for carrier in entry["carriers"]))]
+
+
+def test_the_outside_words_and_the_whole_terms_are_well_formed():
+    assert len(ANNOTATED_LISTS) == 64 and "drug_use" in ANNOTATED_LISTS and "person_alias_nickname" not in ANNOTATED_LISTS
+    assert set(pooled.OUTSIDE_FIRST_WORDS) == set(pooled.WHOLE_STATUS_TERMS) == set(LANGUAGES)
+    for language in LANGUAGES:
+        words, terms = pooled.OUTSIDE_FIRST_WORDS[language], pooled.WHOLE_STATUS_TERMS[language]
+        assert len(words) >= 15 and all(word == word.casefold() and re.fullmatch(r"[^\W\d_]+", word) for word in words), language
+        # a whole term is on the list because its first word is an outside word, and it is written once
+        assert len(set(terms)) == len(terms) and all(term == term.casefold() and term.split(" ")[0] in words and " " in term for term in terms), language
+
+
+@pytest.mark.parametrize(("piece", "language", "word"), [
+    ("inyecta heroína", "es", "inyecta"), ("fuma puros", "es", "fuma"), ("usa bengala", "pt", "usa"), ("sem vacinas", "pt", "sem"),
+    ("utilizza la sedia a rotelle", "it", "utilizza"), ("si inietta eroina", "it", "si"), ("Yes, Torres Strait Islander", "en", "yes"),
+    ("No, not Aboriginal or Torres Strait Islander", "en", "no"), ("smokes 10 a day", "en", "smokes"), ("no convictions", "en", "no"),
+    ("sin antecedentes penales", "es", "sin"), ("keine Vorstrafen", "de", "keine"), ("nicht vorbestraft", "de", "nicht"),
+    ("aucune condamnation", "fr", "aucune"), ("pas d'allergie connue", "fr", "pas"), ("n'a jamais fumé", "fr", "n"), ("boit du vin", "fr", "boit"),
+    ("nessun precedente penale", "it", "nessun"), ("Nicht geimpfte Person", "de", "nicht"), ("marche avec une canne", "fr", "marche"),
+])
+def test_a_piece_that_starts_with_a_verb_an_answer_word_or_a_negation_word_is_named(piece, language, word):
+    """The pairs of the gate of pilot 5 (lead file, result "recount-gate"): the sheet span held the verb, the answer word or the negation word, the
+    annotator labelled the term alone."""
+    assert pooled.outside_word(piece, language) == word
+
+
+@pytest.mark.parametrize(("piece", "language"), [
+    ("heroína", "es"), ("puros", "es"), ("bengala", "pt"), ("vacinas", "pt"), ("Torres Strait Islander", "en"), ("antecedentes penales", "es"),
+    # one word: a hyphen joins, and a word is its own term
+    ("non-smoker", "en"), ("no-fly list", "en"), ("sans-papiers", "fr"), ("non-lieu", "fr"), ("Nichtraucher", "de"), ("no", "es"), ("usa", "it"),
+    # a status that is one term (WHOLE_STATUS_TERMS), also when it goes on
+    ("no fumadora", "es"), ("no apta para conducir", "es"), ("No apto", "es"), ("sans emploi", "fr"), ("non vacciné contre la grippe", "fr"),
+    ("never married", "en"), ("Not Hispanic or Latino", "en"), ("lacks capacity", "en"), ("smoke inhalation", "en"), ("nicht erwerbstätig", "de"),
+    ("Nicht reanimieren", "de"), ("non vedente", "it"), ("mai fumato", "it"), ("sem filhos", "pt"), ("não binário", "pt"),
+    # the word of another language is no outside word
+    ("sin City", "en"), ("sem filhos", "es"),
+])
+def test_a_term_and_a_whole_status_keep_their_first_word(piece, language):
+    assert pooled.outside_word(piece, language) == ""
+    assert pooled.outside_word("no aptamente", "es") == "no" and pooled.outside_word("never marries", "en") == "never"  # not the term itself
+
+
+@pytest.mark.parametrize("scope", scopes())
+def test_no_piece_of_an_annotated_list_starts_with_a_word_that_stays_outside(scope):
+    """Gate of pilot 5: 47 of 93 missed sheet spans were the same thing with other ends ('inyecta heroína' / 'heroína', 'sem vacinas' /
+    'vacinas', 'Yes, Torres Strait Islander' / 'Torres Strait Islander'). No value and no span of a carrier starts with a verb, an answer word
+    or a negation word of pooled.OUTSIDE_FIRST_WORDS, but for the statuses of pooled.WHOLE_STATUS_TERMS."""
+    pieces = pieces_of(scope)
+    assert len(pieces) > 1000
+    assert not [(list_id, piece) for list_id, piece in pieces if pooled.outside_word(piece, wide_pools.language_of(scope))]
+
+
+def test_every_whole_status_term_is_in_a_list():
+    """The list of whole terms holds no term that the lists do not hold: a term that left the lists leaves this list too."""
+    for language in LANGUAGES:
+        pieces = {piece.casefold() for scope in (language, *taxonomy.LANGUAGE_COUNTRIES[language]) for _, piece in pieces_of(scope)}
+        assert not [term for term in pooled.WHOLE_STATUS_TERMS[language] if not any(piece == term or piece.startswith(term + " ") for piece in pieces)], language
+
+
+@pytest.mark.parametrize(("scope", "list_id", "old", "value", "carrier"), [
+    # the verb, the answer word, the negation word and the cue noun stand outside the span
+    ("es", "drug_use", "inyecta heroína", "heroína", "refiere que inyecta [heroína]"),
+    ("es", "tobacco_use", "fuma puros", "puros", "refiere que fuma [puros] en reuniones"),
+    ("pt", "vaccination_status", "sem vacinas", "vacinas", "ficha: sem [vacinas]"),
+    ("it", "allergy_or_intolerance", "allergia al glutine", "glutine", "sospetta allergia al [glutine]"),
+    ("it", "allergy_or_intolerance", "allergia alla frutta secca", "frutta secca", "soffre di allergia alla [frutta secca]"),
+    ("it", "drug_use", "uso di ketamina nei locali", "ketamina", "riferito uso di [ketamina] nei locali"),
+    ("AU", "ethnicity_census_category", "Yes, Torres Strait Islander", "Torres Strait Islander", "Indigenous origin: Yes, [Torres Strait Islander]"),
+    ("GB", "political_party_membership", "Labour supporter", "Labour", "a lifelong [Labour] supporter"),
+    ("es", "offence_or_charge", "sin antecedentes penales", "antecedentes penales", "consta sin [antecedentes penales]"),
+    ("en", "offence_or_charge", "no convictions", "convictions", ""),
+    ("de", "offence_or_charge", "keine Vorstrafen", "Vorstrafen", ""),
+    # the whole noun phrase where the span was cut
+    ("es", "offence_or_charge", "", "antecedentes penales", "cuenta con [antecedentes penales]"),
+    ("en", "sti_or_hiv_status", "", "HPV infection", "known [HPV infection]"),
+    ("it", "diagnosis_or_condition", "", "AR sieropositiva", "storia di [AR sieropositiva]"),
+    ("fr", "degree_or_qualification", "", "CAP en cuisine", "a passé son [CAP en cuisine]"),
+    ("pt", "degree_or_qualification", "", "doutora em história", "é [doutora em história]"),
+    ("es", "traffic_offence_or_driving_ban", "", "3 puntos", "consta con [3 puntos menos] en el registro de conducir"),
+])
+def test_the_pieces_of_the_gate_of_pilot_5_have_the_ends_of_the_annotator(scope, list_id, old, value, carrier):
+    """The pairs that the lead file names (pilot5_lead_verify.json, result "recount-gate"): the list now holds the piece that the annotator gave."""
+    values = [entry["value"] for entry in saved_entries(scope, list_id)]
+    assert old not in values and value in values
+    carriers = [carrier["text"] for entry in saved_entries(scope, list_id) for carrier in entry["carriers"]]
+    assert not old or old not in [text[text.index("[") + 1:text.index("]")] for text in carriers]
+    assert not carrier or carrier in carriers  # the span of a carrier may be longer than the value of its entry ("cuenta con [antecedentes penales]")
+
+
+@pytest.mark.parametrize(("scope", "value"), [("es", "labilidad emocional"), ("pt", "labilidade emocional"), ("it", "labilità emotiva")])
+def test_emotional_lability_is_no_entry_of_the_mental_health_list(scope, value):
+    """Blind read of pilot 5: the span 'labilidad emocional' had the class MENTAL_HEALTH and is no term of the fixed list of the class."""
+    assert wide_pools.reviewed_out(scope, "mental_health_condition", value)
+    assert value not in [entry["value"] for entry in saved_entries(scope, "mental_health_condition")]
+    assert not wide_kinds.is_mental_health_term(value)  # the fixed list of the class does not hold it
+
+
+def test_the_builder_drops_a_piece_that_starts_with_a_word_that_stays_outside():
+    """The check of the builder and of --recheck (wide_pools.piece_fault): a rebuild cannot bring such a piece back."""
+    pool, stratum = wide_pools.POOL["drug_use"], wide_pools.POOL["drug_use"].lang[0]
+    assert wide_pools.piece_fault(pool, "inyecta heroína", "es") == "outside_word" and wide_pools.piece_fault(pool, "heroína", "es") == ""
+    assert wide_pools.piece_fault(wide_pools.POOL["tobacco_use"], "no fumadora", "es") == ""  # a status that is one term
+    assert wide_pools.piece_fault(wide_pools.POOL["person_alias_nickname"], "No Way", "en") == ""  # PERSON_NAME is a closed class: a name is a name
+    items = [{"value": "inyecta heroína", "sex": "any", "carriers": [{"text": "refiere que [inyecta heroína]", "sex": "any"}]},
+             {"value": "heroína", "sex": "any", "carriers": [{"text": "refiere que [inyecta heroína]", "sex": "any"}, {"text": "refiere que inyecta [heroína]", "sex": "any"}]}]
+    dropped = Counter()
+    kept = wide_pools.clean_placed(pool, stratum, items, "es", dropped, Counter())
+    assert [(entry["value"], [carrier["text"] for carrier in entry["carriers"]]) for entry in kept] == [("heroína", ["refiere que inyecta [heroína]"])]
+    assert dropped == {"entry:outside_word": 1, "carrier:outside_word": 1}
+    saved = [{"value": item["value"], "sex": "any", "stratum": stratum.key, "format": stratum.format, "labels": "drug_use", "carriers": item["carriers"]} for item in items]
+    record = {"kind": "placed", "entries": saved, "counts": {"entries": 2, "carriers": 3, "dropped": {}, "fixed": {}}}
+    checked = wide_pools.recheck(record, pool, "es")
+    assert [entry["value"] for entry in checked["entries"]] == ["heroína"] and checked["counts"]["dropped"] == {"carrier:outside_word": 2, "entry:outside_word": 1}  # with the carrier of the dropped entry
+
+
+# Fix round 1 of batch 5 (item S11): what the review of the scripted edit found.
+def test_no_piece_of_an_annotated_list_is_one_word_that_stays_outside():
+    """A piece that is one bare verb passed the rule of the first word ('smokes', 'vapes', 'fuma' in the lists of tobacco_use: 12 pieces of 4
+    entries), and the same edit dropped 'smokes occasionally'. No value and no span of a carrier is, as it is written, one word of
+    pooled.OUTSIDE_FIRST_WORDS. A code in capitals is no such word ('USA' in the Italian list of nationalities is not the verb 'usa')."""
+    bare = [(scope, list_id, piece) for scope in scopes() for list_id, piece in pieces_of(scope) if piece in pooled.OUTSIDE_FIRST_WORDS[wide_pools.language_of(scope)]]
+    assert not bare
+    assert "USA" in [piece for _, piece in pieces_of("it")] and "usa" in pooled.OUTSIDE_FIRST_WORDS["it"]
+    # the builder and --recheck drop such a piece
+    assert wide_pools.piece_fault(wide_pools.POOL["tobacco_use"], "smokes", "en") == wide_pools.piece_fault(wide_pools.POOL["tobacco_use"], "fuma", "pt") == "outside_word"
+    assert wide_pools.piece_fault(wide_pools.POOL["nationality_or_citizenship"], "USA", "it") == ""
+    assert wide_pools.piece_fault(wide_pools.POOL["tobacco_use"], "Smokes", "en") == ""  # only the word as a text writes it: no guess about a capital
+
+
+@pytest.mark.parametrize(("scope", "list_id", "gone", "value", "carrier"), [
+    # a bare verb is no term
+    ("en", "tobacco_use", "smokes", "", ""), ("en", "tobacco_use", "vapes", "", ""), ("it", "tobacco_use", "fuma", "", ""), ("pt", "tobacco_use", "fuma", "", ""),
+    # the verb carried the fact: the term that is left states another one (a carer, a permit that the person does not hold yet)
+    ("en", "disability_or_impairment", "carer", "", ""), ("en", "disability_or_impairment", "supervision", "", ""),
+    ("pt", "immigration_status", "cartão de residência", "", ""),
+    # a word of time stays outside the span of a criminal record (find prompt: prior, previous)
+    ("en", "offence_or_charge", "previous convictions", "convictions", "has previous [convictions]"),
+    # an adjective whose head noun stands outside the span takes no word of degree in
+    ("pt", "self_harm_or_suicidality", "suicidário persistente", "suicidário", "paciente com estado [suicidário] persistente"),
+    ("pt", "self_harm_or_suicidality", "suicidário agudo", "suicidário", "quadro [suicidário] agudo"),
+])
+def test_the_pieces_that_the_review_of_the_edit_named(scope, list_id, gone, value, carrier):
+    entries = saved_entries(scope, list_id)
+    pieces = [entry["value"] for entry in entries] + [text[text.index("[") + 1:text.index("]")] for entry in entries for carrier_ in entry["carriers"] for text in [carrier_["text"]]]
+    assert gone not in pieces
+    assert not value or value in [entry["value"] for entry in entries]
+    assert not carrier or carrier in [carrier_["text"] for entry in entries for carrier_ in entry["carriers"]]
+
+
+@pytest.mark.parametrize(("carrier", "language", "denied"), [
+    ("has no [convictions]", "en", True), ("Befund: kein [Impfschutz]", "de", True), ("ficha: sem [vacinas]", "pt", True),
+    ("segue sem [pontos perdidos]", "pt", True), ("a suo carico nessuna [condanna]", "it", True),
+    ("pas d'[antécédents judiciaires]", "fr", True), ("is not an [organ donor]", "en", True), ("non risulta [iperattivo]", "it", True),  # one word between
+    ("has previous [convictions]", "en", False), ("einschlägige [Vorstrafen] vorhanden", "de", False), ("persona con [antecedentes penales]", "es", False),
+    ("[vaccinations] up to date", "en", False), ("no fixed address, has a [criminal record]", "en", False),  # the negation word is not about the term
+    ("sin [puntos]", "pt", False),  # the word of another language
+])
+def test_a_negation_word_before_the_span_of_a_carrier_denies_the_term(carrier, language, denied):
+    assert pooled.denies(carrier[:carrier.index("[")], language) is denied
+
+
+# The different (language, list, term) that only denying phrases hold: 16 of the 25 values that lost a negation word (the other 9 are one entry
+# with a term that a phrase states: "has a [criminal record]"), and 3 that the lists held before ("non risulta [iperattivo]"). Fix round 2: 22
+# before, with the three licences without points ("sin puntos", "sin puntos en el carné", "sem pontos na carta"), which are whole terms again.
+# Item 7 of the final step: 19 before; pooled.denies() reads the phrases of denial too, which adds the 6 terms of the lead check of batch 5 that
+# only a verb denies ('denies [illicit drug use]', 'no evidence of [homicidal ideation]', 'nega [consumo de álcool]', 'kein Anhalt für
+# [Harnwegsinfekt]' in Austria, 'Ausschluss eines [Aborts]', 'nega [tentativa de suicídio prévia]' in Brazil).
+DENIED_TERMS = 25
+
+
+def test_a_term_that_every_phrase_denies_stands_in_phrases_only():
+    """Item S11 put the negation word of a denied fact outside the piece: the entry 'no convictions' is the term 'convictions' in the phrases
+    'has no [convictions]'. Under a field label and in a cell the term then stood alone and stated the opposite fact ('Offence: convictions';
+    review of the edit: 29 values, and the cell 'Impfschutz' in the column 'Impfstand' of a plan of 1,800 sheets, where the entry was 'kein
+    Impfschutz'). An entry whose every phrase denies its term has no field labels: it stands in phrases only."""
+    denied = set()
+    for language, countries in taxonomy.LANGUAGE_COUNTRIES.items():
+        for country in countries:
+            for list_id in ANNOTATED_LISTS:
+                under_a_label = {id(entry) for sex in "FM" for entry in pooled._usable(list_id, language, country, sex, True)}
+                in_a_phrase = {id(entry) for sex in "FM" for entry in pooled._usable(list_id, language, country, sex, False)}
+                for entry in pooled._found(list_id, language, country):
+                    if entry.phrases and all(pooled.denies(phrase.text[:phrase.start], language) for phrase in entry.phrases):
+                        denied.add((language, list_id, entry.value))
+                        assert entry.labels == "" and id(entry) not in under_a_label and id(entry) in in_a_phrase, (country, list_id, entry.value)
+    assert {("de", "vaccination_status", "Impfschutz"), ("pt", "vaccination_status", "vacinas"), ("en", "vaccination_status", "vaccinations"),
+            ("es", "offence_or_charge", "condenas"), ("it", "offence_or_charge", "precedente penale"), ("fr", "offence_or_charge", "condamnation"),
+            ("en", "traffic_offence_or_driving_ban", "driving convictions"), ("pt", "traffic_offence_or_driving_ban", "pontos perdidos")} <= denied
+    assert len(denied) == DENIED_TERMS, sorted(denied)
+    # an entry with a phrase that states the term keeps its labels: the term under the label is a fact that the list holds
+    stated = next(entry for entry in pooled._found("offence_or_charge", "de", "DE") if entry.value == "vorbestraft")
+    assert stated.labels and [phrase.text for phrase in stated.phrases if pooled.denies(phrase.text[:phrase.start], "de")] == ["gilt als nicht vorbestraft", "ist nicht vorbestraft"]
+    assert len(stated.phrases) == 4
+
+
+@pytest.mark.parametrize(("country", "list_id", "term"), [
+    ("DE", "vaccination_status", "Impfschutz"), ("PT", "vaccination_status", "vacinas"), ("US", "traffic_offence_or_driving_ban", "driving convictions"),
+    ("IT", "offence_or_charge", "precedente penale"),
+])
+def test_a_denied_term_is_made_after_its_negation_word_and_never_under_a_label(country, list_id, term):
+    language = LANGUAGE_OF[country]
+    structured = [made for _, made in draws(list_id, country, seed=5, count=900, layouts=FIELD_LAYOUTS + CELL_LAYOUTS)]
+    assert term not in {made.value for made in structured}
+    in_text = [made for _, made in draws(list_id, country, seed=5, count=900, layouts=PROSE_LAYOUTS) if made.value == term]
+    assert in_text and all(pooled.denies(made.text[:made.start], language) for made in in_text)
+
+
+# Fix round 2 of batch 5 (item S11): what the second review of the scripted edit found.
+@pytest.mark.parametrize(("scope", "list_id", "value", "stratum", "labels", "carrier"), [
+    # the denied twin stood first in the list and gave its stratum and its labels: the record term stood under the labels of a charge
+    # ('Tatvorwurf: Vorstrafen', 'Delito: antecedentes penales', 'Crime: antecedentes criminais')
+    ("de", "offence_or_charge", "Vorstrafen", "sentences", "offence_or_charge/sentences", "laut Auszug keine [Vorstrafen]"),
+    ("es", "offence_or_charge", "antecedentes penales", "sentences", "offence_or_charge/sentences", "consta sin [antecedentes penales]"),
+    ("pt", "offence_or_charge", "antecedentes criminais", "sentences", "offence_or_charge/sentences", "declara estar sem [antecedentes criminais]"),
+    # no entry held the term before the edit: the twin that states the record gives the fields ('previous convictions'), not the denied one
+    ("en", "offence_or_charge", "convictions", "sentences", "offence_or_charge/sentences", "declares no [convictions]"),
+    # the other terms that took in a twin of another stratum
+    ("it", "drug_use", "ketamina", "route_frequency", "drug_use", "riferito uso di [ketamina] nei locali"),
+    ("it", "drug_use", "droghe pesanti", "route_frequency", "drug_use", ""),
+    ("it", "drug_use", "droghe per via endovenosa", "route_frequency", "drug_use", ""),
+    ("pt", "sti_or_hiv_status", "HIV", "sti", "sti_or_hiv_status", ""),
+])
+def test_a_term_that_took_in_a_twin_keeps_its_stratum_and_its_labels(scope, list_id, value, stratum, labels, carrier):
+    """The edit of item S11 makes one entry of a term and its twin ('keine Vorstrafen' -> 'Vorstrafen', beside the entry 'Vorstrafen'). The
+    entry that held the term before the edit gives the stratum, the format and the label key; the twin gives only its carriers."""
+    kept = [entry for entry in saved_entries(scope, list_id) if entry["value"] == value]
+    assert [(entry["stratum"], entry["labels"]) for entry in kept] == [(stratum, labels)]
+    assert kept[0]["format"] == next(part.format for part in wide_pools.POOL[list_id].lang if part.key == stratum)
+    assert not carrier or carrier in [saved["text"] for saved in kept[0]["carriers"]]  # the carriers of the twin stand in the entry
+
+
+def test_a_record_term_is_made_under_the_label_of_a_record():
+    """'Vorstrafen' is no charge: under a field label it has a label of the stratum of sentences and records, as before the batch."""
+    labels = {made.cue for _, made in draws("offence_or_charge", "DE", seed=7, count=3000, layouts=FIELD_LAYOUTS) if made.value == "Vorstrafen"}
+    of_a_record, of_a_charge = (set(pooled._labels(key, "de", "DE")) for key in ("offence_or_charge/sentences", "offence_or_charge"))
+    assert "Tatvorwurf" in of_a_charge and not of_a_record & of_a_charge
+    assert labels and labels <= of_a_record
+
+
+@pytest.mark.parametrize(("scope", "value", "carrier", "cut"), [
+    ("ES", "sin puntos", "se ha quedado [sin puntos] en el carné", "puntos"),
+    ("es", "sin puntos en el carné", "se quedó [sin puntos en el carné]", "puntos en el carné"),
+    ("PT", "sem pontos na carta", "ficou [sem pontos na carta]", "pontos na carta"),
+])
+def test_a_licence_without_points_is_a_stated_fact_and_keeps_its_first_word(scope, value, carrier, cut):
+    """In Spain and in Portugal a driver has a balance of points and loses the licence at zero: 'sin puntos en el carné' states a traffic fact,
+    it denies none. The first edit read 'sin' and 'sem' as the negation word of a denied fact and left the bare noun 'puntos' as the piece
+    of a CRIMINAL_RECORD span. The status is one term (pooled.WHOLE_STATUS_TERMS); a record without lost points is still a denied fact."""
+    language = wide_pools.language_of(scope)
+    assert pooled.outside_word(value, language) == ""
+    entries = saved_entries(scope, "traffic_offence_or_driving_ban")
+    assert value in [entry["value"] for entry in entries] and cut not in [entry["value"] for entry in entries]
+    assert carrier in [saved["text"] for entry in entries for saved in entry["carriers"]]
+    country = scope if scope in LANGUAGE_OF else taxonomy.LANGUAGE_COUNTRIES[scope][0]
+    assert next(entry for entry in pooled._found("traffic_offence_or_driving_ban", language, country) if entry.value == value).labels  # no denied term
+    assert pooled.outside_word("sem pontos perdidos", "pt") == "sem" and pooled.outside_word("no penalty points", "en") == "no"
+    assert "pontos perdidos" in [entry["value"] for entry in saved_entries("pt", "traffic_offence_or_driving_ban")]
+
+
+# Final step before the run of 30,000 sheets, item 7: an aid, a device and a care need are no impairment; the wrong tails, the values of two
+# terms and the verbs of denial of the lead check of batch 5 (results/logs/wide_r2_6k/lead_g4/batch5_lead_verify.json, result "pool-edits").
+def spans_of(entry: dict) -> list[str]:
+    return [carrier["text"][carrier["text"].index("[") + 1:carrier["text"].index("]")] for carrier in entry["carriers"]]
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_no_value_of_the_disability_list_is_a_value_of_the_device_list(language):
+    """The find prompt gives 'an implant or an aid in words (pacemaker, hearing aid)' the class MEDICAL_PROCEDURE, and the list of
+    medical_device_or_implant holds the aids with that class. The list of disability_or_impairment (HEALTH_CONDITION) held the same strings
+    ('hearing aid', 'Hörgerät', 'canne blanche', 'bastón', 'sedia a rotelle', 'bengala'): one string, two classes."""
+    devices = {entry["value"].casefold() for entry in saved_entries(language, "medical_device_or_implant")}
+    assert len(devices) >= SMALLER_OPEN_SETS["medical_device_or_implant"]
+    entries = saved_entries(language, "disability_or_impairment")
+    assert not [entry["value"] for entry in entries if entry["value"].casefold() in devices]
+    assert not [span for entry in entries for span in spans_of(entry) if span.casefold() in devices]
+
+
+# A shorthand of the Portuguese lists with two meanings: 'IC' is heart failure (insuficiência cardíaca) and a cochlear implant (implante
+# coclear); 'DAV' is an advance directive (diretivas antecipadas de vontade) and a ventricular assist device.
+SHORTHAND_WITH_TWO_MEANINGS = {("pt", "ic"), ("pt", "dav")}
+
+
+def test_no_piece_of_a_health_list_is_a_value_of_the_device_list():
+    """Fix round 1 of the final step: the same rule for every list of the classes HEALTH_CONDITION and MENTAL_HEALTH, in the file of the
+    language and in the files of its countries. The German list of diagnoses held the device 'Cochlea-Implantat' with the carrier of the device
+    list ('mit [Cochlea-Implantat] versorgt')."""
+    in_both, lists_read = [], set()
+    for language, countries in taxonomy.LANGUAGE_COUNTRIES.items():
+        devices = {entry["value"].casefold() for entry in saved_entries(language, "medical_device_or_implant")}
+        for scope in (language, *countries):
+            for list_id, record in json.loads(pooled.scope_file(scope).read_text())["lists"].items():
+                if list_id not in ANNOTATED_LISTS or taxonomy.ENTITY[list_id].label_class not in ("HEALTH_CONDITION", "MENTAL_HEALTH"):
+                    continue
+                lists_read.add(list_id)
+                in_both += [(scope, list_id, piece) for entry in record["entries"] for piece in dict.fromkeys((entry["value"], *spans_of(entry)))
+                            if piece.casefold() in devices and (language, piece.casefold()) not in SHORTHAND_WITH_TWO_MEANINGS]
+    assert {"diagnosis_or_condition", "disability_or_impairment", "mental_health_condition", "care_directive_or_donor_status"} <= lists_read
+    assert not in_both
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_no_piece_of_the_disability_list_is_a_bare_aid(language):
+    """The word list of the builder (wide_pools.BARE_AID): no value and no span of a carrier names an aid, a device, a guide dog or a sign
+    language alone. The person who uses one is a term of the list ('wheelchair user', 'Rollstuhlfahrer', 'usuaria de andador')."""
+    entries = saved_entries(language, "disability_or_impairment")
+    assert not [piece for entry in entries for piece in (entry["value"], *spans_of(entry)) if wide_pools._impairment(piece, entry["stratum"])]
+    user = {"en": "hearing aid user", "fr": "personne en fauteuil roulant", "es": "usuaria de andador", "de": "Rollstuhlfahrer", "it": "utente in carrozzina",
+            "pt": "utilizador de cadeira de rodas"}[language]
+    assert user in [entry["value"] for entry in entries]
+
+
+@pytest.mark.parametrize(("scope", "old", "aid"), [
+    ("pt", "usa bengala", "bengala"), ("it", "utilizza la sedia a rotelle", "sedia a rotelle"), ("fr", "marche avec une canne", "canne"),
+])
+def test_the_aids_of_the_gate_of_pilot_5_left_the_disability_list(scope, old, aid):
+    """Item S11 of batch 5 put the verb of these values outside and left the bare aid as a piece of class HEALTH_CONDITION ('usa [bengala]');
+    the lead check of the batch found the conflict with the find prompt. Neither form is a piece of the list now."""
+    pieces = [piece for entry in saved_entries(scope, "disability_or_impairment") for piece in (entry["value"], *spans_of(entry))]
+    assert old not in pieces and aid not in pieces
+
+
+@pytest.mark.parametrize("value", [
+    "hearing aid", "walking frame", "white cane", "hoist for transfers", "sign language", "mobility scooter", "wheelchair", "Hörgerät", "Elektrorollstuhl",
+    "Prothese am Bein", "Blindenführhund", "Gebärdensprache", "Unterarmgehstützen", "canne", "canne blanche", "fauteuil roulant", "prothèse auditive",
+    "lève-personne", "bastón", "muletas", "audífono", "silla de ruedas", "sedia a rotelle", "sollevatore per i trasferimenti", "lingua dei segni",
+    "ausilio acustico", "bengala", "prótese de perna", "aparelho auditivo", "cadeira de rodas",
+])
+def test_a_bare_aid_is_no_impairment(value):
+    assert wide_pools._impairment(value, "functional") == "aid_or_device"
+
+
+@pytest.mark.parametrize("value", [
+    "wheelchair user", "hearing aid user", "cane user", "sign language user", "guide dog user", "wheelchair-bound", "hearing loss", "Rollstuhlfahrer",
+    "Rollstuhlnutzer", "auf den Rollstuhl angewiesen", "gehbehindert", "personne en fauteuil roulant", "utilisatrice de fauteuil roulant",
+    "locuteur de la langue des signes", "appareillé auditif", "usuario de silla de ruedas", "usuaria de andador", "usuario de lengua de signos",
+    "utente in carrozzina", "in carrozzina", "portatore di protesi acustica", "utilizador de cadeira de rodas", "usuária de Libras", "cadeirante",
+    "amputado da perna", "dependente de oxigénio",
+])
+def test_a_term_of_the_person_who_uses_an_aid_is_an_impairment(value):
+    assert wide_pools._impairment(value, "terms") == ""
+
+
+def test_a_mental_health_term_is_still_no_entry_of_the_disability_list():
+    assert wide_pools.POOL["disability_or_impairment"].check is wide_pools._impairment
+    assert wide_pools._impairment("autism", "named") == wide_pools._not_mental_health("autism", "named") == "mental_health"
+
+
+def test_the_builder_drops_a_bare_aid_and_keeps_its_user():
+    """The check of the builder and of --recheck: a rebuild cannot bring a bare aid back, and the examples of the builder ask for none."""
+    pool = wide_pools.POOL["disability_or_impairment"]
+    stratum = next(part for part in pool.lang if part.key == "functional")
+    items = [{"value": "hearing aid", "sex": "any", "carriers": [{"text": "the pupil uses a [hearing aid] in class", "sex": "any"}]},
+             {"value": "hearing aid user", "sex": "any", "carriers": [{"text": "is a [hearing aid user]", "sex": "any"}]}]
+    dropped = Counter()
+    kept = wide_pools.clean_placed(pool, stratum, items, "en", dropped, Counter())
+    assert [entry["value"] for entry in kept] == ["hearing aid user"] and dropped == {"entry:aid_or_device": 1}
+    saved = [{"value": item["value"], "sex": "any", "stratum": stratum.key, "format": stratum.format, "labels": "disability_or_impairment", "carriers": item["carriers"]}
+             for item in items]
+    checked = wide_pools.recheck({"kind": "placed", "entries": saved, "counts": {"entries": 2, "carriers": 2, "dropped": {}, "fixed": {}}}, pool, "en")
+    assert [entry["value"] for entry in checked["entries"]] == ["hearing aid user"] and checked["counts"]["dropped"] == {"entry:aid_or_device": 1}
+    asked = " ".join(part.ask for part in pool.lang) + pool.rules
+    assert "walking frame" in pool.rules and "medical_device_or_implant" in pool.rules  # the rule names the list of the aids
+    assert not re.search(r"uses a walking frame|needs help with transfers", asked)  # the two examples that asked for the values of this item
+
+
+@pytest.mark.parametrize(("scope", "list_id", "value"), [
+    # a need of care or of support without its verb is no impairment (lead check: 15 values; fix round 1 of batch 5 dropped 'requires supervision')
+    ("en", "disability_or_impairment", "full-time care"), ("en", "disability_or_impairment", "help with transfers"),
+    ("en", "disability_or_impairment", "assistance with dressing"), ("en", "disability_or_impairment", "assistance with toileting"),
+    ("en", "disability_or_impairment", "prompting to eat"), ("en", "disability_or_impairment", "24-hour care"),
+    ("en", "disability_or_impairment", "help with feeding"), ("es", "disability_or_impairment", "ayuda para las transferencias"),
+    ("es", "disability_or_impairment", "ayuda para vestirse"), ("es", "disability_or_impairment", "ayuda para comer"),
+    ("it", "disability_or_impairment", "aiuto nei trasferimenti"), ("it", "disability_or_impairment", "assistenza per l'igiene personale"),
+    ("it", "disability_or_impairment", "postazione ergonomica"), ("pt", "disability_or_impairment", "ajuda nas transferências"),
+    ("pt", "disability_or_impairment", "supervisão constante"),
+    # the same kind in German, older than batch 5 (the scan of this step)
+    ("de", "disability_or_impairment", "Hilfe beim Transfer"), ("de", "disability_or_impairment", "Hilfe bei der Körperpflege"),
+    ("de", "disability_or_impairment", "Hilfe beim Essen"), ("de", "disability_or_impairment", "Hilfe beim Ankleiden"),
+    ("de", "disability_or_impairment", "Lagerungshilfe"), ("de", "disability_or_impairment", "Gebärdensprachdolmetscher"),
+    # the same kind in French, stated with its need word (fix round 1 of the step: one rule for the six languages)
+    ("fr", "disability_or_impairment", "aide aux transferts nécessaire"), ("fr", "disability_or_impairment", "besoin d'aide pour les repas"),
+    # a device in the German list of diagnoses: it stays a value of the device list (fix round 1 of the step)
+    ("de", "diagnosis_or_condition", "Cochlea-Implantat"),
+    # two substances in one piece: the find prompt gives each substance its own span (lead check: the first two; the scan of this step: the others)
+    ("en", "drug_use", "cocaine and alcohol"), ("it", "drug_use", "cocaina e cannabis"), ("it", "drug_use", "cocaina e alcol"),
+    ("de", "drug_use", "Kokain und Alkohol"),
+    # 'ocasional' is the frequency of the use, no part of the substance: the carriers stand in the entry 'alcohol' with the short span
+    ("es", "alcohol_use", "alcohol ocasional"),
+])
+def test_the_values_that_the_final_step_took_out_by_hand(scope, list_id, value):
+    assert wide_pools.reviewed_out(scope, list_id, value)
+    assert value not in [piece for entry in saved_entries(scope, list_id) for piece in (entry["value"], *spans_of(entry))]
+
+
+@pytest.mark.parametrize(("scope", "list_id", "value", "carrier", "wrong"), [
+    ("pt", "allergy_or_intolerance", "marisco", "com alergia ao [marisco] grave", "marisco grave"),
+    ("pt", "self_harm_or_suicidality", "autolesão", "episódios de [autolesão] recorrentes", "autolesão recorrentes"),
+    ("pt", "self_harm_or_suicidality", "suicidária", "apresenta ideação [suicidária] grave", "suicidária grave"),
+    ("es", "alcohol_use", "alcohol", "consumo de [alcohol] ocasional", "alcohol ocasional"),
+    ("es", "alcohol_use", "alcohol", "refiere [alcohol] ocasional", "alcohol ocasional"),
+])
+def test_a_word_of_another_noun_stands_outside_the_span(scope, list_id, value, carrier, wrong):
+    """The tail rule of item S11 took a word of degree or of frequency into the span where it belongs to a noun outside the span: 'alergia ...
+    grave' (the allergy is severe, not the shellfish), 'episódios ... recorrentes' (plural: the episodes), 'ideação ... grave' (the head noun
+    stands outside), 'consumo ... ocasional' (the use). 3 carriers of lang_pt.json made by the batch and 1 older entry of lang_es.json."""
+    entries = saved_entries(scope, list_id)
+    assert carrier in [saved["text"] for entry in entries if entry["value"] == value for saved in entry["carriers"]]
+    assert wrong not in [span for entry in entries for span in spans_of(entry)]
+    assert len([entry for entry in entries if entry["value"] == value]) == 1
+
+
+@pytest.mark.parametrize(("carrier", "language", "denied"), [
+    ("denies [illicit drug use]", "en", True), ("no evidence of [homicidal ideation]", "en", True), ("denies having a [suicidal plan]", "en", True),
+    ("nega [consumo de álcool]", "pt", True), ("nega a existência de [pensamentos suicidas]", "pt", True),
+    ("kein Anhalt für [Harnwegsinfekt]", "de", True), ("keine Hinweise auf [Alkoholkonsum]", "de", True), ("Ausschluss eines [Aborts]", "de", True),
+    ("nie toute consommation de [drogues illicites]", "fr", True), ("absence d'[idéation suicidaire]", "fr", True),
+    ("niega consumo de [tabaco]", "es", True), ("esclusa la presenza di [intenzioni suicidarie]", "it", True),
+    # the phrase of denial stands in another clause, is part of a longer word, or is the word of another language
+    ("denies the theft, admits [cannabis use]", "en", False), ("admits [illicit drug use]", "en", False), ("avec ironie, parle de [cannabis]", "fr", False),
+    ("génie précoce avec [dyslexie]", "fr", False), ("denies [Kokain-Konsum]", "de", False), ("evidence of [homicidal ideation]", "en", False),
+    # fix round 1 of the step. The span is the cause of the denied thing (a new clause starts at the word of cause) or the means of the
+    # denial (the word of means stands between the phrase and the span): the term is stated. The first two are carriers of the lists.
+    ("credito negato perché [segnalato in Experian]", "it", False), ("se descarta con [HLA-B27 negativo]", "es", False),
+    ("transplant ruled out because of [alcohol dependence]", "en", False), ("infection ruled out with [negative HIV test]", "en", False),
+    ("Ausschluss vom Wehrdienst weil [untauglich]", "de", False), ("Ausschluss mit [unauffälligem MRT]", "de", False),
+    ("absence de suivi car [sans papiers]", "fr", False), ("absence de suivi parce que [sans papiers]", "fr", False), ("nie avec [aplomb]", "fr", False),
+    ("visado descartado porque [antecedentes penales]", "es", False), ("mutuo negato poiché [protestato]", "it", False),
+    ("diagnosi esclusa con [risonanza negativa]", "it", False), ("crédito descartado porque [insolvente]", "pt", False),
+    ("infeção descartada com [teste negativo]", "pt", False),
+    # the bound of that rule: with more words between the phrase and the span, the phrase denies the span (the first is a carrier of the lists)
+    ("escluso un uso problematico con [dipendenza da cannabis]", "it", True), ("nie avec force toute consommation de [drogues]", "fr", True),
+])
+def test_a_phrase_of_denial_before_the_span_of_a_carrier_denies_the_term(carrier, language, denied):
+    """Lead check of batch 5: pooled.denies() read only negation words, so an entry whose every phrase denies its term with a verb ('denies
+    [illicit drug use]', 'nega [consumo de álcool]') stood under a field label and stated the opposite fact ('Drug use: illicit drug use')."""
+    assert pooled.denies(carrier[:carrier.index("[")], language) is denied
+
+
+def test_every_phrase_of_denial_stands_in_a_carrier():
+    """The list holds what the carriers of the lists write: no phrase without a carrier, and no negation word (they have their own rule)."""
+    for language, phrases in pooled.DENIAL_PHRASES.items():
+        scopes_of_language = (language, *taxonomy.LANGUAGE_COUNTRIES[language])
+        before = [" ".join(pooled._WORD.findall(carrier["text"][:carrier["text"].index("[")].casefold())) for scope in scopes_of_language
+                  for list_id in ANNOTATED_LISTS for entry in json.loads(pooled.scope_file(scope).read_text())["lists"].get(list_id, {"entries": ()})["entries"]
+                  for carrier in entry["carriers"]]
+        assert not [phrase for phrase in phrases if not any(f" {phrase} " in f" {words} " for words in before)], language
+        assert not set(phrases) & pooled.NEGATION_WORDS[language] and all(phrase == phrase.casefold() for phrase in phrases)
+
+
+@pytest.mark.parametrize(("country", "list_id", "term", "label_key"), [
+    ("US", "drug_use", "illicit drug use", "drug_use"), ("GB", "mental_health_condition", "homicidal ideation", "mental_health_condition"),
+    ("PT", "alcohol_use", "consumo de álcool", "alcohol_use"), ("AT", "diagnosis_or_condition", "Harnwegsinfekt", "diagnosis_or_condition"),
+    ("BR", "self_harm_or_suicidality", "tentativa de suicídio prévia", "self_harm_or_suicidality"),
+])
+def test_a_term_that_only_verbs_deny_is_never_made_under_a_label(country, list_id, term, label_key):
+    """The entries of the lead check (3 in every country of their language, 2 after the spelling filter of one country; the German 'Abort' has
+    a twin that states it): the saved entry keeps its label key, the maker gives it none and makes the term only after its phrase of denial."""
+    language = LANGUAGE_OF[country]
+    assert label_key in {entry["labels"] for entry in saved_entries(language, list_id) if entry["value"] == term}
+    found = [entry for entry in pooled._found(list_id, language, country) if entry.value == term]
+    assert found and all(entry.labels == "" for entry in found)
+    assert term not in {made.value for _, made in draws(list_id, country, seed=5, count=900, layouts=FIELD_LAYOUTS + CELL_LAYOUTS)}
+    in_text = [made for _, made in draws(list_id, country, seed=5, count=900, layouts=PROSE_LAYOUTS) if made.value == term]
+    assert all(pooled.denies(made.text[:made.start], language) for made in in_text)

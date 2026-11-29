@@ -5,13 +5,14 @@ annotator-core). The tests on the set read data/synth/train_wide_r2r3_v2s1, the 
 import json
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from piily import policy
 from piily.synth import gazetteer, taxonomy, wide_annotate, wide_kind_model, wide_kinds, wide_remap
-from piily.types import Doc, read_jsonl, write_jsonl
+from piily.types import Doc, Span, read_jsonl, write_jsonl
 from test_wide_remap import MIXED, ROW_TYPES, kinds_row, v1_doc
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +20,15 @@ V1_SET = ROOT / "data/synth/train_wide_r2r3/docs.jsonl"
 V2_SET = ROOT / "data/synth/train_wide_r2r3_v2s1"
 CHECK = ROOT / "results/logs/v2_ab/check_ab_sets.py"
 EXCEPTION = "civil_registry_record_number"
+# Final step, item 1 (2026-11-28): code reads three more birth cues ("Sono nata e cresciuta a", "è nata e cresciuta in", "Nasci em"), so
+# three places of the set are a place of birth by the code of today. The stored set is closed (pinned in
+# results/logs/v2_build/batch5/extra_pin.sha256) and holds them as the code before the step wrote them:
+# id -> the index of the span, its text, its class and its entity type in the stored set, and the residual count of the stored document.
+BEFORE_THE_BIRTH_CUES = {
+    "wide_r2_6k-it-000015": (4, "Otranto", "LOCATION", "city", 0),
+    "wide_r3_6k-it-000490": (7, "Italia", "REGION_OR_COUNTRY", "country", 5),
+    "wide_r3_6k-pt-000411": (5, "Benguela", "LOCATION", "", 6),
+}
 
 
 # ---- the tables against the taxonomy and the kind table of the model ----
@@ -88,7 +98,18 @@ def test_the_set_of_step_1_holds_every_document_and_each_passes_check_doc(sets: 
     for doc in new:
         policy.check_doc(doc)
         assert doc.meta["relabel"]["steps"] == [1]
-    assert new == [wide_remap.relabel_doc(doc) for doc in old]  # the set is what the code of today writes
+    # The set is what the code of today writes, but for the three places of BEFORE_THE_BIRTH_CUES.
+    today = [wide_remap.relabel_doc(doc) for doc in old]
+    assert {made.id for stored, made in zip(new, today, strict=True) if stored != made} == set(BEFORE_THE_BIRTH_CUES)
+    for stored, made in zip(new, today, strict=True):
+        if stored.id in BEFORE_THE_BIRTH_CUES:
+            index, text, label, kind, residual = BEFORE_THE_BIRTH_CUES[stored.id]
+            span = made.spans[index]
+            assert (made.text[span.start:span.end], span.label, made.meta["span_types"][index]) == (text, "PLACE_OF_BIRTH", "place_of_birth")
+            spans = [*made.spans[:index], Span(span.start, span.end, label), *made.spans[index + 1:]]
+            types = [*made.meta["span_types"][:index], kind, *made.meta["span_types"][index + 1:]]
+            meta = {**made.meta, "span_types": types, "relabel": {**made.meta["relabel"], "residual": residual}}
+            assert stored == replace(made, spans=spans, meta=meta), stored.id
 
 
 def test_the_legacy_projection_of_the_set_is_equal_but_for_the_named_exception(sets: tuple[list[Doc], list[Doc]]) -> None:

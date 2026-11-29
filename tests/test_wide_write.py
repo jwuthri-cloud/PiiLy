@@ -284,6 +284,64 @@ def test_a_long_value_glued_to_a_word_rejects():
         wide_write.check_labels(text, made, wide_write.label(text, made, {}), ())
 
 
+# The line of blocks 1 and 2 of a SWIFT message as the sheet gives it (item M1 of batch 5): one text with the bank code of the sender and
+# of the receiver, each one glued to the letters of its logical-terminal address.
+SWIFT_HEADER = "{1:F01QWERUS33AXXX0000123456}{2:I103ZXCVDEFFXXXXN}"
+SWIFT_HEADER_PIECES = [Piece(6, 14, "BANK_ROUTING_CODE", "bic_swift"), Piece(36, 44, "BANK_ROUTING_CODE", "bic_swift")]
+
+
+def swift_header() -> SheetValue:
+    return SheetValue("V8", "bic_swift", taxonomy.ENTITY["bic_swift"].name, SWIFT_HEADER, list(SWIFT_HEADER_PIECES), taxonomy.ENTITY["bic_swift"].match,
+                      "basic and application header of a SWIFT message", cue="{1:")
+
+
+def swift_message(code: str) -> str:
+    """An MT103 that starts with the header line of the sheet and holds `code` under the tag of the bank of the receiver."""
+    return f"{SWIFT_HEADER}{{4:\n:20:REF0412\n:57A:{code}\n:71A:SHA\n-}}"
+
+
+def test_the_bank_codes_in_the_header_line_that_the_sheet_gives_are_labelled_and_another_header_code_rejects():
+    """Item M1 of batch 5 (pilot 5: MT103 1 of 22 and MT940 3 of 24 accepted; 32 of 42 rejects "value glued to a word: bic_swift"). The
+    sheet gives the header line as one value: its two codes get a span inside each copy of the whole line, though a letter or a digit
+    stands next to them. The glue check is as before: a sheet code in a header that the sheet does not give rejects."""
+    header, bank = swift_header(), value("V9", "bic_swift", "HBUKGB4B", cue=":57A:")
+    assert header.match == "every_occurrence" and not wide_write.is_placed(header) and wide_write.has_carrier(header)
+    made = in_country([header, bank], "en", "US", MT103)
+    text = swift_message("HBUKGB4B")
+    found = wide_write.label(text, made, {})
+    assert [(span.start, span.end, text[span.start:span.end], span.label, kind) for span, kind in found.items()] == [
+        (6, 14, "QWERUS33", "BANK_ROUTING_CODE", "bic_swift"), (36, 44, "ZXCVDEFF", "BANK_ROUTING_CODE", "bic_swift"),
+        (text.index("HBUKGB4B"), text.index("HBUKGB4B") + 8, "HBUKGB4B", "BANK_ROUTING_CODE", "bic_swift")]
+    wide_write.check_labels(text, made, found, ())
+    # a sheet without the header value: the writer made a header of its own from the code of the sheet
+    no_header = in_country([value("V9", "bic_swift", "QWERUS33", cue=":57A:")], "en", "US", MT103)
+    own = swift_message("QWERUS33")
+    with pytest.raises(Rejected, match="value glued to a word: bic_swift"):
+        wide_write.check_labels(own, no_header, wide_write.label(own, no_header, {}), ())
+    # the header of the sheet, and a block of the writer that glues a code of the header to other characters
+    third = text.replace("{4:", "{3:{108:QWERUS33X}}{4:")
+    with pytest.raises(Rejected, match="value glued to a word: bic_swift"):
+        wide_write.check_labels(third, made, wide_write.label(third, made, {}), ())
+    with pytest.raises(Rejected, match="value missing: bic_swift"):  # another header than the one of the sheet
+        wide_write.label(text.replace("0000123456", "0000999999"), made, {})
+
+
+def test_a_piece_glued_inside_its_carrier_is_labelled_in_each_copy_of_the_carrier():
+    """Item M1 of batch 5: the rule holds for every value that is matched at every occurrence and has a carrier. The same digits glued
+    to a word outside a copy of the carrier still reject."""
+    file_name = value("V8", "customer_number", "scanKD14999622X.pdf", "14999622")
+    assert file_name.match == "every_occurrence" and not wide_write.is_placed(file_name)
+    made = sheet([file_name])
+    text = "Open scanKD14999622X.pdf, then call customer 14999622 about scanKD14999622X.pdf."
+    found = wide_write.label(text, made, {})
+    starts = [start for start in range(len(text)) if text.startswith("14999622", start)]
+    assert len(starts) == 3 and [(span.start, span.end, span.label) for span in found] == [(start, start + 8, "CUSTOMER_ID") for start in starts]
+    wide_write.check_labels(text, made, found, ())
+    glued = text + " See also KD14999622Y."
+    with pytest.raises(Rejected, match="value glued to a word: customer_number"):
+        wide_write.check_labels(glued, made, wide_write.label(glued, made, {}), ())
+
+
 def test_a_variant_of_an_annotated_class_does_not_reject():
     town = value("V8", "city", "Zürich")
     text = "From Zürich to ZURICH."
@@ -1595,9 +1653,13 @@ def test_finished_answer_is_the_reading_of_a_response_for_every_caller():
         return SimpleNamespace(stop_reason=stop_reason, content=content)
 
     assert write.finished_answer(response("end_turn", [THINKING, ANSWER])) == '{"text": "ok"}'
-    assert write.finished_answer(response("max_tokens", [ANSWER, THINKING])) == '{"text": "ok"}'  # cut inside a thinking block after the answer
+    cut_after = response("max_tokens", [ANSWER, THINKING])  # cut inside a thinking block after the answer
+    # Final step, item 3: a stop at the token limit is no finished answer, also after a text block (the annotator and the kind call ask
+    # again). Only write.call() takes the answer before the cut: the writer and the reviewers have one call and no retry.
+    assert write.finished_answer(cut_after) is None and write.finished_answer(cut_after, cut_after_answer=True) == '{"text": "ok"}'
     assert write.finished_answer(response("max_tokens", [THINKING])) is None  # cut before the answer: the caller may ask again
-    assert write.finished_answer(response("max_tokens", [THINKING, SimpleNamespace(type="text", text='{"te')])) is None
+    cut_inside = response("max_tokens", [THINKING, SimpleNamespace(type="text", text='{"te')])
+    assert write.finished_answer(cut_inside) is None and write.finished_answer(cut_inside, cut_after_answer=True) is None
     with pytest.raises(Rejected, match="stop_reason refusal"):
         write.finished_answer(response("refusal", [ANSWER]))
 
@@ -2557,22 +2619,30 @@ PASSPORT = value("V8", "passport_gb", "L8065620")
 IN_PLACE = "value_in_place_of_its_name"
 
 
-def test_a_document_number_in_the_place_of_its_name_is_labelled_and_a_naming_word_before_it_rejects():
+def named(text: str, made: WideSheet) -> list[str]:
+    """The numbers in the place of their name that the text names all the same (item S6 of batch 5: wide_write.named_in_place). The
+    text passes the label checks with or without a naming word: until batch 5 a naming word was the reject "naming word before a
+    value without its name"."""
+    checked(text, made)
+    return wide_write.named_in_place(text, made)
+
+
+def test_a_document_number_in_the_place_of_its_name_is_labelled_and_a_naming_word_before_it_is_found():
     """Decision D40 N2: "send a copy of your L8065620". The number of such a sheet has no cue and stands without the word that names
-    it. 0 of 12 such prompts of the review of wave 2 named the variation."""
+    it. 0 of 12 such prompts of the review of wave 2 named the variation. Item S6 of batch 5: a naming word before the number does
+    not reject the text (the span on the number is right: 17 of 17 such rejects of pilot 5); named_in_place() names the number."""
     assert taxonomy.ENTITY["passport_gb"].label_class in taxonomy.VARIATION[IN_PLACE].applies_to and not PASSPORT.cue
     made = sheet([NAME, PASSPORT], document_type=PROMPT, writer_variations=[IN_PLACE])
     assert "Passport number" in wide_write.pool_labels("passport_gb", made)
     text = "Ginevra Bellandi here. Please send a copy of your L8065620 before Friday."
     assert ("L8065620", "PASSPORT_NUMBER", "passport_gb") in labels(text, made)
-    checked(text, made)
+    assert named(text, made) == []
     for wrong in ("Please send a copy of your passport number L8065620 before Friday.", "My Passport No. is still L8065620, Ginevra Bellandi."):
-        with pytest.raises(Rejected, match="naming word before a value without its name: passport_gb"):
-            checked(f"Ginevra Bellandi here. {wrong}", made)
+        assert named(f"Ginevra Bellandi here. {wrong}", made) == ["passport_gb"]
     far = "The passport number is needed, I know, and I will look for the paper tonight. Ginevra Bellandi here: L8065620 is what you asked for."
-    checked(far, made)  # the naming word stands more than 45 characters before the value
+    assert named(far, made) == []  # the naming word stands more than 45 characters before the value
     plain = sheet([NAME, PASSPORT], document_type=PROMPT)
-    checked("Ginevra Bellandi, passport number L8065620.", plain)  # a sheet without the variation keeps the naming word
+    assert named("Ginevra Bellandi, passport number L8065620.", plain) == []  # a sheet without the variation keeps the naming word
     prompt = wide_write.writer_prompt(made)
     assert wide_write.WRITER_WORDING[IN_PLACE] in prompt and taxonomy.VARIATION[IN_PLACE].description not in prompt
     assert "without the word for it: 'send a copy of your <value>'" in wide_write.WRITER_WORDING[IN_PLACE]
@@ -2587,9 +2657,29 @@ def test_a_short_naming_word_counts_only_in_its_own_case():
     made = in_country([card], "es", "ES", PROMPT)
     made.writer_variations = [IN_PLACE]
     assert "PAN" in wide_write.pool_labels("payment_card_number", made)
-    checked("Compré pan y pagué con 4356741907331384 en la tienda.", made)
-    with pytest.raises(Rejected, match="naming word before a value without its name: payment_card_number"):
-        checked("El PAN 4356741907331384 no pasa.", made)
+    assert named("Compré pan y pagué con 4356741907331384 en la tienda.", made) == []
+    assert named("El PAN 4356741907331384 no pasa.", made) == ["payment_card_number"]
+
+
+@pytest.mark.parametrize("sentence, numbers, shown", [
+    ("Please send a copy of your L8065620 before Friday.", [], True),
+    ("Please send a copy of your passport number L8065620 before Friday.", ["passport_gb"], False),
+])
+def test_generate_keeps_a_document_with_a_naming_word_before_a_number_in_place_and_leaves_the_variation_out(models, sentence, numbers, shown):
+    """Item S6 of batch 5 (pilot 5: 17 rejects of 87 in-place sheets, Sonnet 14 of 33; the span on the number was right in 17 of 17).
+    The document is kept. Its meta lists the variation only when the text shows it, the row names the numbers that the text named,
+    and the manifest counts the sheets, the accepted documents and the documents that show the variation."""
+    made = sheet([NAME, PASSPORT], document_type=PROMPT, writer_variations=[IN_PLACE, "typos_near_value"])
+    models(f"Ginevra Bellandi here, writing from Leeds.\n{sentence}")
+    row = wide_write.generate(None, made, "wide_test", seed=3)
+    assert (row["status"], row["reason"], row["named_in_place"]) == ("accepted", None, numbers)
+    assert ("L8065620", "PASSPORT_NUMBER") in [(row["text"][span["start"]:span["end"]], span["label"]) for span in row["spans"]]
+    assert row["meta"]["variations"] == ([IN_PLACE] if shown else []) + ["typos_near_value"]
+    plain = sheet([NAME, PASSPORT], document_type=PROMPT)  # a sheet without the variation is not counted
+    plain.id = "s2"
+    rows = [row, wide_write.generate(None, plain, "wide_test", seed=3)]
+    assert (rows[1]["status"], rows[1]["named_in_place"], rows[1]["meta"]["variations"]) == ("accepted", [], [])
+    assert wide_write.build_manifest("wide_test", 3, rows, {"s1": made, "s2": plain})["in_place_numbers"] == {"sheets": 1, "accepted": 1, "shown": int(shown)}
 
 
 def test_the_writer_puts_the_bare_number_of_a_table_without_a_header_into_the_table():
@@ -2608,8 +2698,7 @@ def test_the_name_of_the_document_without_its_number_word_is_a_naming_word(text)
     """Review of wave 3: only a whole label of the pools counted ("passport number"), so 8 of 13 texts with a naming word before the
     number passed. The label without its number word names the document too."""
     made = sheet([PASSPORT], document_type=PROMPT, writer_variations=[IN_PLACE])
-    with pytest.raises(Rejected, match="naming word before a value without its name: passport_gb"):
-        checked(text, made)
+    assert named(text, made) == ["passport_gb"]
 
 
 def test_the_names_of_a_document_are_its_labels_without_their_number_words():
@@ -2621,18 +2710,15 @@ def test_the_names_of_a_document_are_its_labels_without_their_number_words():
     card = value("V8", "payment_card_number", "4356741907331384")
     cards = sheet([card], document_type=PROMPT, writer_variations=[IN_PLACE])
     for wrong in ("I paid with my credit card 4356741907331384 yesterday.", "My card 4356741907331384 was declined."):
-        with pytest.raises(Rejected, match="naming word before a value without its name: payment_card_number"):
-            checked(wrong, cards)
-    checked("I paid 40 pounds with 4356741907331384 yesterday and it was declined.", cards)
+        assert named(wrong, cards) == ["payment_card_number"]
+    assert named("I paid 40 pounds with 4356741907331384 yesterday and it was declined.", cards) == []
     german = in_country([value("V8", "passport_de", "C01X00T47")], "de", "DE", PROMPT)
     german.writer_variations = [IN_PLACE]
-    with pytest.raises(Rejected, match="naming word before a value without its name: passport_de"):
-        checked("Mein Reisepass C01X00T47 ist abgelaufen.", german)
+    assert named("Mein Reisepass C01X00T47 ist abgelaufen.", german) == ["passport_de"]
     french = in_country([value("V8", "passport_fr", "14AB12345")], "fr", "FR", PROMPT)
     french.writer_variations = [IN_PLACE]
-    with pytest.raises(Rejected, match="naming word before a value without its name: passport_fr"):
-        checked("Mon passeport 14AB12345 est périmé.", french)
-    checked("Merci d'envoyer une copie de votre 14AB12345 avant vendredi.", french)
+    assert named("Mon passeport 14AB12345 est périmé.", french) == ["passport_fr"]
+    assert named("Merci d'envoyer une copie de votre 14AB12345 avant vendredi.", french) == []
 
 
 def test_the_reviewers_do_not_report_the_numbers_of_a_legal_text():
@@ -2897,6 +2983,18 @@ def test_rows_of_a_printed_text_get_the_layout_line_of_a_printed_text():
     assert "rows cut from a printed text" in layout and "no field label" in layout and "a heading row (a title in capitals" in prompt
     message = wide_write.writer_prompt(sheet([NAME], document_type="health_appointment_reminder"))
     assert "Layout: one short message: an SMS, a note, a search query or a comment field; no heading and no field label" in message
+    # item S9 of batch 5 (pilot 5: 2 of 16 pharmacy labels were dictated speech or a pick-up message): a printed card or slip of the
+    # layout short_text is no message of a person either, and it gets the layout line of a printed label
+    assert wide_write.wide_sheets.PRINTED_CARDS == {"payments_card_receipt", "pharmacy_dispensing_label", "logistics_shipping_label"}
+    for document_type in sorted(wide_write.wide_sheets.PRINTED_CARDS):
+        assert taxonomy.DOCUMENT[document_type].layout == "short_text"
+        printed = wide_write.writer_prompt(sheet([NAME], document_type=document_type))
+        layout = next(line for line in printed.split("\n") if line.startswith("Layout: "))
+        assert layout == f"Layout: {wide_write.PRINTED_CARD_NOTE}." and "SMS" not in printed and "rows cut from a printed text" not in printed
+    note = wide_write.PRINTED_CARD_NOTE
+    assert "prints on a label, a slip or a receipt" in note and "no message of a person, no greeting, no speech" in note
+    assert "no field label with a colon" in note and "Field name: value" not in note  # check_form_cues rejects a sheet value after its label and a colon
+    assert message.split("\n")[3].startswith("Layout: one short message")  # every other short text keeps the note of a message
 
 
 CHAT, DAY = "hr_chat_thread", value("V9", "date_event", "18/02/2025")
@@ -2965,3 +3063,318 @@ def test_a_head_under_a_title_line_may_name_the_speakers_that_the_sheet_knows(te
         assert wide_write.first_turn(stamped, wide_write.speakers(made)) == stamped.index("[10:02]")
         with pytest.raises(Rejected, match="form label in running text: date_event"):
             wide_write.check_form_cues(stamped, made)
+
+
+# ---------- batch 5 after pilot 5: the token limit of the writer (item S5) ----------
+
+def test_the_token_limit_of_the_write_call_holds_a_long_answer_and_stays_under_the_limit_of_a_call_without_streaming():
+    """Item S5 of batch 5 (pilot 5: 6 writer answers cut at the limit max(8000, 10 x words), all by Haiku, 4 of them on 13 case-law
+    sheets; the limit holds the thinking of the model). The limit is max(16000, 16 x words) for every sheet length of the plan, and
+    21,333 at most: above it the SDK refuses a call without streaming."""
+    lengths = sorted({length for lengths, _ in wide_write.wide_sheets.WORDS.values() for length in lengths})
+    assert lengths[0] == 4 and lengths[-1] == 1200
+    limits = {}
+    for words in [*lengths, 1333, 1334, 5000]:  # a sheet with many written values asks for more words than the lengths of the plan
+        client = FakeClient("end_turn", [ANSWER])
+        row = wide_write.generate(client, sheet([NAME], words=words), "wide_test", seed=3)
+        assert row["status"] == "rejected" and client.request["model"] == "claude-haiku-5-5"  # the one call is the write call
+        limits[words] = client.request["max_tokens"]
+    assert all(limits[words] == max(16000, 16 * words) for words in lengths) and all(16000 <= limit <= 21333 for limit in limits.values())
+    assert (limits[4], limits[800], limits[1200], limits[1333], limits[1334], limits[5000]) == (16000, 16000, 19200, 21328, 21333, 21333)
+
+
+# ---------- final step after pilot 5b: the form of payment of a PNR (item 5), the title in the heading of a case-law text (item 6), a case
+# name of the sheet is no thing (item 2), the token limit of the reviewers and the unusable answers of the annotator on the row (item 3) ----------
+
+PNR, CARD_DIGITS, EXPIRY = "travel_pnr_dump", "4138074276006808", "0929"
+PNR_HEAD = "RP/LONU12345/LONU12345 AA/SU 14MAR26/0912Z K7XQ2M\n1 BA 117 Y 20MAR 5 LHRJFK HK1 0825 1105\n"
+FOP_TEXT = f"CCVI{CARD_DIGITS}/{EXPIRY}"
+CARD_SPAN, EXPIRY_SPAN = (CARD_DIGITS, "PAYMENT_CARD", "payment_card_number"), (EXPIRY, "CARD_EXPIRY", "card_expiry_date")
+AFTER_FOP = "text after the last span of a FOP line"
+
+
+def fop_card() -> SheetValue:
+    """The form of payment of a PNR sheet as the makers and the sheet builder give it (item 5): one placed value "CC<scheme><number>/<MMYY>"
+    under the cue FOP, with the card number and the expiry as its two pieces."""
+    pieces = [Piece(4, 20, "PAYMENT_CARD", "payment_card_number"), Piece(21, 25, "CARD_EXPIRY", "card_expiry_date")]
+    return SheetValue("V8", "payment_card_number", "payment card number", FOP_TEXT, pieces, "placed_occurrence", "form of payment of a reservation", cue="FOP")
+
+
+def test_both_pieces_of_the_form_of_payment_of_a_pnr_are_labelled_in_every_whole_copy_and_nowhere_else():
+    """Item 5 of the final step (pilot 5b: 6 of 38 FOP lines had a glued tail, 4 of them an empty expiry stub). The sheet gives the whole
+    form of payment; each whole copy holds the PAYMENT_CARD span and the CARD_EXPIRY span, and the line of the form of payment ends after
+    them (check_fop_lines). The value is placed: the card digits or the four expiry digits at another place reject the document, and a
+    form of payment in another shape is no copy."""
+    made = sheet([fop_card()], document_type=PNR)
+    text = PNR_HEAD + f"5 FOP {FOP_TEXT}\n6 RMK PAID WITH {FOP_TEXT} BY PHONE\n"
+    found = wide_write.label(text, made, {})
+    assert [(text[span.start:span.end], span.label, kind) for span, kind in found.items()] == [CARD_SPAN, EXPIRY_SPAN] * 2
+    assert [span.start for span in found] == [text.index(CARD_DIGITS), text.index(EXPIRY, text.index(CARD_DIGITS)), text.rindex(CARD_DIGITS), text.rindex(EXPIRY)]
+    wide_write.check_labels(text, made, found, ())
+    wide_write.check_fop_lines(text, made, found)
+    assert f'A phrase: copy it whole, and write "{CARD_DIGITS}"; "{EXPIRY}" nowhere else.' in wide_write.value_lines(made, made.values[0])
+    for line in (f"RMK CARD {CARD_DIGITS} CHECKED", f"2 BA 118 Y 27MAR 5 JFKLHR HK1 {EXPIRY} 2105"):  # the number alone; a flight time equal to the expiry
+        other = PNR_HEAD + f"FOP {FOP_TEXT}\n{line}\n"
+        spans = wide_write.label(other, made, {})
+        assert [(other[span.start:span.end], span.label, kind) for span, kind in spans.items()] == [CARD_SPAN, EXPIRY_SPAN]
+        with pytest.raises(Rejected, match="placed value outside its carrier: payment_card_number"):
+            wide_write.check_labels(other, made, spans, ())
+    for line in (f"FOP CCVI{CARD_DIGITS}", f"FOP CC VI {CARD_DIGITS}", f"FOP CC{CARD_DIGITS}/{EXPIRY}", f"FOP CCVI{CARD_DIGITS} EXP {EXPIRY}", f"FOP CCVI{CARD_DIGITS}/{EXPIRY}28"):
+        with pytest.raises(Rejected, match="value missing: payment_card_number"):
+            wide_write.label(PNR_HEAD + line + "\n", made, {})
+
+
+@pytest.mark.parametrize("tail", ["/N123", "/EXP", "/EXP-", "*D1128", " EXP 1128", " EUR 412.60", "\tOK", " /"])
+def test_text_after_the_last_span_of_a_fop_line_of_a_pnr_rejects(tail, models):
+    """Item 5 of the final step: the ONE check of the line of the form of payment. Pilot 5b: tails "/EXP", "/EXP-", "/EXP0829", "/1229"
+    glued behind the card number; the lead check of 18:40 UTC: an expiry after a space passed without a span. Whatever follows the last
+    span of a FOP line is a field that no label covers: the document is rejected, by check_fop_lines and by generate()."""
+    made = sheet([fop_card()], document_type=PNR, words=4)
+    text = PNR_HEAD + f"5 FOP {FOP_TEXT}{tail}\n6 TK OK14MAR/LONU12345\n"
+    found = wide_write.label(text, made, {})
+    assert [(text[span.start:span.end], span.label, kind) for span, kind in found.items()] == [CARD_SPAN, EXPIRY_SPAN]
+    wide_write.check_labels(text, made, found, ())
+    with pytest.raises(Rejected, match=AFTER_FOP):
+        wide_write.check_fop_lines(text, made, found)
+    models(text)
+    row = wide_write.generate(None, made, "wide_test", seed=3)
+    assert (row["status"], row["reason"], row["reviews"]) == ("rejected", AFTER_FOP, [])  # before the reviewers and the annotator
+    clean = text.replace(tail, "")
+    wide_write.check_fop_lines(clean, made, wide_write.label(clean, made, {}))
+
+
+def test_the_check_of_the_fop_line_holds_for_every_span_and_only_on_a_fop_line_of_a_pnr():
+    """Item 5 of the final step: the line of the form of payment of a PNR sheet goes from FOP between boundaries to the end of its line,
+    and it is checked when a span stands in it. Its end may be white space. Not checked: a line without a span after FOP (FOP CASH; a
+    remark with a span before the word FOP: "6 RMK FA-2025-00257 FOP/CC" of wide_pilot5-fr-004431), a line that is no FOP line and a
+    sheet that is no PNR. The check holds for the span of every value: a card number that the sheet gives alone (a sheet of before the
+    step) with an expiry after a space is rejected too."""
+    made = sheet([fop_card()], document_type=PNR)
+    passing = [f"FOP {FOP_TEXT}", f"5.FOP {FOP_TEXT}  \r", f" 6  FOP {FOP_TEXT}\t", f"FOP CASH\n7 RMK {FOP_TEXT} CHARGED", f"NOFOP {FOP_TEXT} CHARGED",
+               f"FOPS {FOP_TEXT} CHARGED", f"fop {FOP_TEXT} charged", f"6 RMK {FOP_TEXT} FOP/CC", f"6 RMK {FOP_TEXT} FOP CASH"]
+    for line in passing:
+        for text in (PNR_HEAD + line + "\n8 TK OK14MAR", PNR_HEAD + line):  # also as the last line of the text
+            wide_write.check_fop_lines(text, made, wide_write.label(text, made, {}))
+    prose = "Booking note. FOP " + FOP_TEXT + " was charged on 14 March."
+    wide_write.check_fop_lines(prose, sheet([fop_card()]), wide_write.label(prose, sheet([fop_card()]), {}))
+    bare = sheet([value("V8", "payment_card_number", CARD_DIGITS, cue="FOP")], document_type=PNR)
+    for line, rejected in ((f"FOP CC {CARD_DIGITS}", False), (f"FOP CC {CARD_DIGITS} EXP 1128", True), (f"FOP VI {CARD_DIGITS}/1128", True)):
+        text = PNR_HEAD + line + "\n"
+        found = wide_write.label(text, bare, {})
+        assert len(found) == 1
+        if rejected:
+            with pytest.raises(Rejected, match=AFTER_FOP):
+                wide_write.check_fop_lines(text, bare, found)
+        else:
+            wide_write.check_fop_lines(text, bare, found)
+
+
+@pytest.mark.parametrize("tail", ["/CVV 123 K7XQ2M", " EXP 1128 K7XQ2M", " K7XQ2M", "/K7XQ2M"])
+def test_a_value_of_the_sheet_later_on_a_fop_line_does_not_hide_a_tail_after_the_form_of_payment(tail):
+    """Item 5 of the final step, fix round 1 (reviewer: "FOP CCVI4229144221790978/1225/CVV 123 6NYSYV" passed on 72 of 72 PNR sheets,
+    because the booking reference was the last span of the line). The check measures from the end of the form of payment: the last
+    PAYMENT_CARD or CARD_EXPIRY span of the FOP line. The writer is told that the line ends there, so a value of the sheet after it
+    rejects too. A value before the form of payment does not. A FOP line without a span of the form of payment is checked from its
+    last span, as before."""
+    reference = value("V9", "flight_booking_reference", "K7XQ2M")
+    made = sheet([fop_card(), reference], document_type=PNR)
+    text = PNR_HEAD + f"5 FOP {FOP_TEXT}{tail}\n6 TK OK14MAR/LONU12345\n"
+    found = wide_write.label(text, made, {})
+    assert [text[span.start:span.end] for span in found] == ["K7XQ2M", CARD_DIGITS, EXPIRY, "K7XQ2M"]  # the last span of the line is the reference
+    wide_write.check_labels(text, made, found, ())
+    with pytest.raises(Rejected, match=AFTER_FOP):
+        wide_write.check_fop_lines(text, made, found)
+    before = PNR_HEAD + f"5 FOP K7XQ2M {FOP_TEXT}\n"
+    wide_write.check_fop_lines(before, made, wide_write.label(before, made, {}))
+    other = PNR_HEAD + f"5 FOP {FOP_TEXT}\n6 FOP CASH K7XQ2M PAID\n"
+    with pytest.raises(Rejected, match=AFTER_FOP):
+        wide_write.check_fop_lines(other, made, wide_write.label(other, made, {}))
+
+
+@pytest.mark.parametrize("between", ["/CVV 123 ", "/N123456 FOP ", " FOP ", " ", "/"])
+def test_a_second_copy_of_the_form_of_payment_on_a_fop_line_does_not_hide_what_follows_the_first(between):
+    """Item 5 of the final step, fix round 2 (reviewer: "FOP <value>/CVV 123 <value>" and "FOP <value>/N123456 FOP <value>" passed on
+    60 of 60 new PNR sheets, because the check read only the text after the last span of the line). The check reads the text after
+    every expiry of a FOP line, up to the next span of a form of payment or the end of the line. The writer is told that the line ends
+    after the form of payment, so a second copy on the same line rejects too, also without a tail between the copies. Two copies on
+    two FOP lines pass, and so does a second copy on a line that is no FOP line."""
+    made = sheet([fop_card()], document_type=PNR)
+    text = PNR_HEAD + f"5 FOP {FOP_TEXT}{between}{FOP_TEXT}\n6 TK OK14MAR/LONU12345\n"
+    found = wide_write.label(text, made, {})
+    assert [(text[span.start:span.end], span.label, kind) for span, kind in found.items()] == [CARD_SPAN, EXPIRY_SPAN] * 2
+    wide_write.check_labels(text, made, found, ())
+    with pytest.raises(Rejected, match=AFTER_FOP):
+        wide_write.check_fop_lines(text, made, found)
+    for lines in (f"5 FOP {FOP_TEXT}\n6 FOP {FOP_TEXT}\n", f"5 FOP {FOP_TEXT}\n6 RMK {FOP_TEXT}{between}{FOP_TEXT}\n"):
+        wide_write.check_fop_lines(PNR_HEAD + lines, made, wide_write.label(PNR_HEAD + lines, made, {}))
+
+
+def test_a_card_number_glued_to_the_card_code_of_a_fop_line_is_no_copy_of_a_number_that_the_sheet_gives_alone():
+    """Item 5 of the final step takes the rule of item S3 of batch 5 out (card_code_forms: a card number that the sheet gives alone was
+    found right after "FOP CC" and "FOP CCVI", where it ended its group). The sheet now gives the whole form of payment, so a number
+    is found between boundaries only, as on every other sheet. The four tests of item S3 went with the rule."""
+    assert wide_write.SYNTAX_FILES[PNR] == wide_write.PNR_SYNTAX == "PNR" and wide_write.FOP_CUE == "FOP"
+    bare = sheet([value("V8", "payment_card_number", CARD_DIGITS, cue="FOP")], document_type=PNR)
+    for line in (f"FOP CC{CARD_DIGITS}", f"FOP CCVI{CARD_DIGITS}", f"5 FOP CCCA{CARD_DIGITS} EUR 412.60"):
+        with pytest.raises(Rejected, match="value missing: payment_card_number"):
+            wide_write.label(PNR_HEAD + line + "\n", bare, {})
+    text = PNR_HEAD + f"FOP CC {CARD_DIGITS}\n"
+    assert [text[span.start:span.end] for span in wide_write.label(text, bare, {})] == [CARD_DIGITS]
+
+
+CASE_LAW = "legal_case_law_opinion"
+TITLE_SPAN = ("ADVOCATE GENERAL", "OCCUPATION", "occupation_or_job_title")
+
+
+def heading(title: str, surname: str, noun: str | None = None, pieces: int = 2) -> SheetValue:
+    """The heading name of a case-law sheet (wide_sheets._heading_name): the title in capitals and the surname. After item 6 of the final
+    step its pieces are the title noun (OCCUPATION) and the surname; `pieces=1` gives the value of before the step, the surname alone.
+    `noun`: the title without its form of address ("AVOCAT GÉNÉRAL" of "AVOCAT GÉNÉRAL M.")."""
+    text = f"{title} {surname}"
+    name = Piece(len(text) - len(surname), len(text), "PERSON_NAME", "person_family_name")
+    job = Piece(0, len(title if noun is None else noun), "OCCUPATION", "occupation_or_job_title")
+    return SheetValue("V8", "person_family_name", "family name", text, [job, name][2 - pieces:], "every_occurrence", "upper case", person=0)
+
+
+def test_the_title_of_a_case_law_heading_is_labelled_only_inside_a_whole_copy_of_the_heading():
+    """Item 6 of the final step (this replaces decision D40 J5 for headings; pilot 5b: "Advocate General" before a name had an OCCUPATION
+    span in 9 of 27 places, and the sheet writes the title itself in 28 of 31 documents). The title has its span in each whole copy of the
+    heading. The title alone, and the heading in another form, get no span from the sheet (the annotator pass reads them). The surname
+    keeps its span at every place, in its written forms."""
+    made = sheet([heading("ADVOCATE GENERAL", "BELLANDI")], document_type=CASE_LAW)
+    text = ("OPINION OF ADVOCATE GENERAL BELLANDI\ndelivered on 14 March 2026\n\nAs Advocate General Bellandi noted, the ADVOCATE GENERAL of a case "
+            "is heard first. BELLANDI agreed, and ADVOCATE GENERAL BELLANDI wrote it down.")
+    found = wide_write.label(text, made, {})
+    name = ("BELLANDI", "PERSON_NAME", "person_family_name")
+    assert [(text[span.start:span.end], span.label, kind) for span, kind in found.items()] == [
+        TITLE_SPAN, name, ("Bellandi", "PERSON_NAME", "person_family_name"), name, TITLE_SPAN, name]
+    titles = [span.start for span in found if span.label == "OCCUPATION"]
+    assert titles == [text.index("ADVOCATE GENERAL BELLANDI"), text.rindex("ADVOCATE GENERAL BELLANDI")]
+    wide_write.check_labels(text, made, found, ())
+    alone = "The ADVOCATE GENERAL spoke first. Then BELLANDI answered."
+    with pytest.raises(Rejected, match="value missing: person_family_name"):  # the title and the surname apart are no copy of the heading
+        wide_write.label(alone, made, {})
+
+
+def test_the_title_of_a_case_law_heading_leaves_the_rules_of_its_surname_as_they_were():
+    """Item 6 of the final step: the title piece changes nothing for the surname. A short surname is still matched as placed (its span
+    stands only in the heading, "write it nowhere else"), the heading still has a carrier, the heading is no name with which the writer
+    may name the person, and the writer gets the same lines as for the value of before the step."""
+    for surname, placed in (("BELLANDI", False), ("BELL", True)):
+        new, old = heading("ADVOCATE GENERAL", surname), heading("ADVOCATE GENERAL", surname, pieces=1)
+        made, before = sheet([new], document_type=CASE_LAW), sheet([old], document_type=CASE_LAW)
+        assert (wide_write.is_placed(new), wide_write.has_carrier(new)) == (wide_write.is_placed(old), wide_write.has_carrier(old)) == (placed, True)
+        assert wide_write.value_lines(made, new) == wide_write.value_lines(before, old) and wide_write.writer_prompt(made) == wide_write.writer_prompt(before)
+        assert wide_write.person_names(made, 0) == wide_write.person_names(before, 0) == []
+    made = sheet([heading("ADVOCATE GENERAL", "BELL")], document_type=CASE_LAW)
+    assert 'A phrase: copy it whole, and write "BELL" nowhere else.' in wide_write.value_lines(made, made.values[0])
+    text = "OPINION OF ADVOCATE GENERAL BELL\n\nThe Court heard Bell and the Advocate General."
+    found = wide_write.label(text, made, {})
+    assert [(span.start, text[span.start:span.end], span.label) for span in found] == [(11, "ADVOCATE GENERAL", "OCCUPATION"), (28, "BELL", "PERSON_NAME")]
+
+
+def test_the_title_of_a_case_law_heading_in_german_and_in_french():
+    """Item 6 of the final step: the German genitive word as written is the span, also in a copy with a genitive "s" after the surname
+    (copies); in a French heading the form of address between the title and the surname stays outside both spans."""
+    made = sheet([heading("GENERALANWALTS", "KAISER")], document_type=CASE_LAW)
+    made.lang, made.country = "de", "DE"
+    text = ("SCHLUSSANTRÄGE DES GENERALANWALTS KAISER\nvom 14. März 2026\n\nNach GENERALANWALTS KAISERs Auffassung trägt Generalanwalt Kaiser die "
+            "Gründe vor. DIE ROLLE DES GENERALANWALTS IST BEKANNT.")
+    found = [(text[span.start:span.end], span.label) for span in wide_write.label(text, made, {})]
+    assert found == [("GENERALANWALTS", "OCCUPATION"), ("KAISER", "PERSON_NAME")] * 2 + [("Kaiser", "PERSON_NAME")]
+    french = in_country([heading("AVOCAT GÉNÉRAL M.", "VINCENT", noun="AVOCAT GÉNÉRAL")], "fr", "FR", CASE_LAW)
+    text = "CONCLUSIONS DE L'AVOCAT GÉNÉRAL M. VINCENT\nprésentées le 14 mars 2026\n\nL'avocat général M. Vincent rappelle l'arrêt. L'AVOCAT GÉNÉRAL CONCLUT."
+    found = [(text[span.start:span.end], span.label) for span in wide_write.label(text, french, {})]
+    assert found == [("AVOCAT GÉNÉRAL", "OCCUPATION"), ("VINCENT", "PERSON_NAME"), ("Vincent", "PERSON_NAME")]
+
+
+CITATION_TEXT = "Urteil vom 7. September 2003, Waldviertler Backwaren und Jurić (C-437/01, EU:C:2003:635, Rn. 36)"
+CASE_NAME = "Waldviertler Backwaren und Jurić"
+
+
+def citation() -> SheetValue:
+    """A citation of a court decision as the sheet builder gives it (wide_pilot5b-de-004451): the date, the two parties and the case number
+    are its pieces."""
+    parts = [("7. September 2003", "DATE", "date_event"), ("Waldviertler Backwaren", "ORGANIZATION", "company_name"),
+             ("Jurić", "PERSON_NAME", "person_family_name"), ("C-437/01", "CASE_NUMBER", "case_citation")]
+    pieces = [Piece(CITATION_TEXT.index(part), CITATION_TEXT.index(part) + len(part), label_class, kind) for part, label_class, kind in parts]
+    return SheetValue("V8", "case_citation", "citation of a court decision", CITATION_TEXT, pieces, "every_occurrence", "test")
+
+
+THINGS_OF_A_CASE_LAW_TEXT = [
+    (CASE_NAME, False),  # the 6 false rejects of pilot 5b: the short name of a case of the sheet, each party with its span
+    ("Backwaren und Jurić (C-437/01", False),  # another part of the citation, inside a whole copy
+    ("Bäckerei Jurić", True),  # the name of the party inside the name of another thing
+    ("Rechtssache " + CASE_NAME, True),  # more than the sheet gives
+    ("Bellandi Lane", True),  # a part of an address of the sheet, but the address has no name piece there: the span of the surname is wrong
+    ("boulevard Bellandi", True),  # a true reject of pilot 5b: "boulevard Saint-Laurent"
+]
+
+
+def test_a_case_name_of_the_sheet_is_no_thing_and_a_street_with_a_labelled_surname_still_is(models):
+    """Item 2 of the final step (pilot 5b: 6 of 6 "name of a person inside the name of a thing" rejects on case-law sheets were false,
+    2 of 2 on other sheets true; case-law accept 24 of 41). A reported thing that is a part of the text of a sheet value with several
+    pieces, with each labelled name inside it on a name piece of that value, is a name that the sheet made: not confirmed. Confirmed as
+    before: a thing that is no part of such a value, and a street with the span of a surname inside, also when the street is a part of an
+    address of the sheet with several pieces."""
+    family = value("V9", "person_family_name", "Bellandi", person=0)
+    address_text = "14 Bellandi Lane (customer no. 14999622)"
+    address = SheetValue("V10", "street_address_line", "address", address_text, match="every_occurrence", format="test", pieces=[
+        Piece(0, 16, "STREET_ADDRESS", "street_address_line"), Piece(31, 39, "CUSTOMER_ID", "customer_number")])
+    written = (f"Der Gerichtshof verweist auf das {CITATION_TEXT}. In {CASE_NAME} ging es um Leeds. Die Bäckerei Jurić war nicht Partei, die "
+               f"Rechtssache {CASE_NAME} ist erledigt. Frau Bellandi wohnt in 14 Bellandi Lane (customer no. 14999622); der Laden in der "
+               "Bellandi Lane ist zu, der am boulevard Bellandi auch.")
+    made = sheet([citation(), family, address], document_type=CASE_LAW)
+    for thing, confirmed in THINGS_OF_A_CASE_LAW_TEXT:
+        models(written, things=[thing])
+        row = wide_write.generate(None, made, "wide_test", seed=3)
+        decision, reason = ("name inside a thing", "name of a person inside the name of a thing") if confirmed else ("no labelled name inside", None)
+        assert (row["reviews"][0]["name_in_thing"], row["reason"]) == ([{"text": thing, "decision": decision}], reason), thing
+
+
+def test_a_reviewer_call_has_a_limit_of_6000_tokens(monkeypatch):
+    """Item 3 of the final step (pilot 5b: 1 of 2,433 reviewer answers was cut at the limit of 3,000 tokens and cost a reject; 2 used more
+    than 2,000)."""
+    limits = []
+
+    def call(client, model, system, prompt, schema, max_tokens):
+        limits.append((schema is wide_write.REVIEW_SCHEMA, max_tokens))
+        answer = {"text": WRITTEN} if schema is wide_write.TEXT_SCHEMA else {"unlabelled": [], "name_in_thing": []}
+        return answer, {"input_tokens": 100, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 10}
+
+    monkeypatch.setattr(wide_write, "call", call)
+    monkeypatch.setattr(wide_write.wide_annotate, "annotate", annotate_town)
+    assert wide_write.generate(None, sheet([NAME, NUMBER, ORDER]), "wide_test", seed=3)["status"] == "accepted"
+    assert wide_write.REVIEW_TOKENS == 6000 and limits == [(False, 16000)] + [(True, 6000)] * len(wide_write.REVIEWERS)
+
+
+UNUSABLE = [{"step": "find", "stop_reason": "max_tokens", "problems": []},
+            {"step": "review", "stop_reason": "end_turn", "problems": ["annotation not placed: AGE quote '24'"]}]
+
+
+def test_the_row_logs_every_unusable_answer_of_the_annotator(models, monkeypatch):
+    """Item 3 of the final step (pilot 5b: 20 of 1,184 generation passes needed a second find answer, and the kind of the first answers
+    was not logged). The row holds the entries that the annotator package returns, in call order: for an accepted document (the second
+    answer of a step was usable), for a document that the annotator rejects (two unusable answers of one step), and an empty list for a
+    document without such an answer or without an annotator call."""
+    made = sheet([NAME, NUMBER, ORDER])
+    models(WRITTEN)
+    assert wide_write.generate(None, made, "wide_test", seed=3)["annotator_unusable"] == []
+
+    def second_answer(client, made, text, spans):
+        found = annotate_town(client, made, text, spans)
+        return wide_annotate.Annotated(found.types, found.dropped, found.usage, unusable=(UNUSABLE[0],))
+
+    monkeypatch.setattr(wide_write.wide_annotate, "annotate", second_answer)
+    row = wide_write.generate(None, made, "wide_test", seed=3)
+    assert (row["status"], row["annotator_unusable"]) == ("accepted", UNUSABLE[:1])
+
+    def not_placed(client, made, text, spans):
+        raise wide_annotate.NotPlaced("annotation not placed: AGE quote '24'", {"input_tokens": 900, "output_tokens": 80, "calls": 2}, unusable=tuple(UNUSABLE))
+
+    monkeypatch.setattr(wide_write.wide_annotate, "annotate", not_placed)
+    row = wide_write.generate(None, made, "wide_test", seed=3)
+    assert (row["status"], row["reason"], row["annotator_unusable"]) == ("rejected", "annotation not placed: AGE quote '24'", UNUSABLE)
+    assert json.loads(json.dumps(row))["annotator_unusable"] == UNUSABLE  # the row is a line of generated.jsonl
+    models(WRITTEN + " Call Marta.", [{"text": "Marta", "class": "PERSON_NAME"}])  # rejected by a reviewer: no annotator call
+    assert wide_write.generate(None, made, "wide_test", seed=3)["annotator_unusable"] == []

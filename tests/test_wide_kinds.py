@@ -101,6 +101,214 @@ def test_area_words_and_the_date_of_the_birth_may_stand_between_the_cue_and_the_
     assert kind(text, value, "LOCATION") == "place_of_birth"
 
 
+def birth_cue(text: str, value: str) -> str | None:
+    start = text.index(value)
+    return wide_kinds.birth_place_cue(text, Span(start, start + len(value), "LOCATION"), "prose")
+
+
+@pytest.mark.parametrize(("text", "value"), [
+    # pilot 5, wide_pilot5-en-004274: "born and raised in regional [New South Wales]" was "far", and the model made it REGION_OR_COUNTRY (no mask)
+    ("Lesley was born and raised in regional New South Wales, the second of three children.", "New South Wales"),
+    ("He was born and raised in a remote part of coastal Queensland.", "Queensland"),
+    ("She was born and brought up in outback Western Australia.", "Western Australia"),
+    ("Nació y fue criada en la provincia de La Pampa, la menor de cuatro hermanos.", "La Pampa"),
+    ("Nasceu e foi criado em Blumenau, numa família de operários.", "Blumenau"),
+    ("Nasceu e se criou no interior de Santa Catarina.", "Santa Catarina"),
+])
+def test_a_place_after_born_and_raised_with_a_word_for_the_kind_of_area_is_a_place_of_birth(text: str, value: str) -> None:
+    """Batch 5, item M4: the words for the kind of area ("regional", "remote", "coastal") and the other forms of "and raised" ("brought up",
+    "fue criada", "foi criado", "se criou") stand between the cue and the place without the limit of BIRTH_CUE_WORDS."""
+    assert birth_cue(text, value) == "near" and kind(text, value, "LOCATION") == "place_of_birth"
+
+
+@pytest.mark.parametrize(("text", "value"), [
+    ("Daniela nació y creció en la provincia de La Pampa.", "La Pampa"),  # the two forms that pilot 5 had right (lead file, blind-read-ruling)
+    ("Vicente nasceu e cresceu em Blumenau.", "Blumenau"),
+    ("He was born and raised in Leeds.", "Leeds"),
+])
+def test_the_forms_of_born_and_raised_that_code_read_before_batch_5_are_still_a_place_of_birth(text: str, value: str) -> None:
+    assert birth_cue(text, value) == "near" and kind(text, value, "LOCATION") == "place_of_birth"
+
+
+@pytest.mark.parametrize(("text", "value"), [
+    ("He was born in 1970 and lives in Leeds.", "Leeds"),  # the risk that the lead names for item M4: a home is no place of birth
+    ("She was born and raised in regional Victoria and now lives in Leeds.", "Leeds"),
+    ("Born in Leeds and raised in regional Victoria.", "Victoria"),  # another place stands between: the model reads it
+    ("Nació en 1985 y fue trasladada a Rosario.", "Rosario"),
+    ("Nasceu em 1980 e foi para Lisboa aos seis anos.", "Lisboa"),
+    ("Nasceu e foi criada em Braga, mas mora em Faro.", "Faro"),
+    ("He was born and raised in regional areas; the family later settled in Hobart.", "Hobart"),
+])
+def test_the_words_of_born_and_raised_do_not_make_another_place_a_place_of_birth(text: str, value: str) -> None:
+    assert birth_cue(text, value) != "near" and kind(text, value, "LOCATION") != "place_of_birth"
+
+
+@pytest.mark.parametrize(("text", "value"), [
+    # "fue" is also "went" and "was", "foi" too, "criou" is also "founded" (fix round 1 of batch 5: the probes of two reviewers)
+    ("Nació en 1980 y fue a Madrid a estudiar.", "Madrid"),
+    ("Nació en 1962 y fue en Bilbao donde conoció a su mujer.", "Bilbao"),
+    ("Nació en 1968 y fue de Lima a Cusco.", "Lima"),
+    ("Nació en 1985 y fue a la ciudad de Rosario con su tía.", "Rosario"),
+    ("Nació el 3 de mayo de 1987 y fue en Salta donde conoció a su marido.", "Salta"),
+    ("Nasceu em 1975 e foi em Coimbra que estudou.", "Coimbra"),
+    ("Nasceu em 1980 e foi a Lisboa em 1999.", "Lisboa"),
+    ("Nasceu em 1970 e criou no Porto uma empresa.", "Porto"),
+    ("Nasceu no dia 3 de maio de 1981 e foi da Bahia para o Rio.", "Bahia"),
+    ("Nasceu a 2 de maio de 1990 e foi no norte de Portugal que cresceu.", "Portugal"),
+    ("Born on 2 June 1990 and in central Leeds since 2015.", "Leeds"),  # "central", "inner" and "outer" are no words of a birth place
+])
+def test_a_word_of_and_raised_that_is_also_another_verb_counts_only_in_its_whole_phrase(text: str, value: str) -> None:
+    """Batch 5, item M4, fix round 1. "fue", "foi", "criou", "criado", "criada" and "brought" were free words between the cue and the place: after a
+    birth year they made the next place "near", and code then gives PLACE_OF_BIRTH (a masked class) without a read of the model."""
+    assert birth_cue(text, value) == "far" and kind(text, value, "LOCATION") != "place_of_birth"
+
+
+@pytest.mark.parametrize(("text", "value"), [
+    ("Nacido y criado en Tucumán.", "Tucumán"),
+    ("Nascida e criada em Braga.", "Braga"),
+    ("Nació y fue criado en Córdoba.", "Córdoba"),
+    ("Nasceu e se criou em Pelotas.", "Pelotas"),
+    ("He was born and brought up in Hull.", "Hull"),
+])
+def test_the_whole_phrases_of_and_raised_keep_the_place_a_place_of_birth(text: str, value: str) -> None:
+    assert birth_cue(text, value) == "near" and kind(text, value, "LOCATION") == "place_of_birth"
+
+
+def test_a_phrase_of_and_raised_does_not_shorten_the_words_that_count_against_the_limit() -> None:
+    """The limit of BIRTH_CUE_WORDS counts every word between the cue and the place, also the words of "and brought up"."""
+    assert wide_kinds.BIRTH_CUE_WORDS == 3
+    assert birth_cue("He was born and brought up by nuns near Leeds.", "Leeds") == "far"
+    assert not {"fue", "foi", "criou", "criado", "criada", "brought", "central", "inner", "outer"} & wide_kinds.BETWEEN_WORDS
+
+
+@pytest.mark.parametrize(("text", "value"), [
+    # the birth date stands between the cue and the phrase: the text gives the year of the birth, then the place of the childhood
+    ("He was born in 1970 and brought up in Leeds.", "Leeds"),
+    ("Nació en 1975 y fue criada en Rosario.", "Rosario"),
+    ("Nasceu em 1968 e foi criada em Santos.", "Santos"),
+    ("Nacida en 1988 y criada de Marta desde 2001.", "Marta"),
+    ("Born in a small village and brought up in Leeds.", "Leeds"),  # the village is the place of birth
+])
+def test_a_phrase_of_and_raised_counts_only_right_after_the_birth_cue(text: str, value: str) -> None:
+    """Batch 5, item M4, fix round 2 (probe of a reviewer: results/logs/v2_build/batch5/review-prompt/m4_round2.py). After fix round 1 the three
+    phrases of AND_RAISED counted at any place between the cue and the place, so a place where the person was raised, after a birth date, was
+    "near" and code gave it PLACE_OF_BIRTH. At commit fdf0544 these places were "far" (the model reads them)."""
+    assert birth_cue(text, value) == "far" and kind(text, value, "LOCATION") != "place_of_birth"
+
+
+@pytest.mark.parametrize(("text", "value"), [
+    # the four places of the pilots that had no PLACE_OF_BIRTH (pilot 5b: it-000668, fr-004095; pilot 5: pt-002433, it-000086)
+    ("La signora è nata e cresciuta in provincia di Rovigo, seconda di tre figli.", "Rovigo"),
+    ("Né et élevé en région parisienne, le prévenu vit seul.", "région parisienne"),
+    ("Sou uruguaia e nasci e cresci na cidade de Salto, no norte do país.", "Salto"),
+    ("Marcella era nata e cresciuta in un paese della Calabria.", "Calabria"),  # the gazetteer said region_or_state: the mask was lost
+    # French: "né(e) et élevé(e)", "né(e) et a grandi"
+    ("Née et élevée à Roubaix, elle a quitté le Nord à vingt ans.", "Roubaix"),
+    ("Il est né et a grandi à Clermont-Ferrand.", "Clermont-Ferrand"),
+    ("Je suis née et j'ai grandi dans un petit village près de Quimper.", "Quimper"),
+    ("Nés et élevés au Québec, les deux frères parlent français.", "Québec"),
+    # Italian: "nato/a e cresciuto/a", "nato e vissuto"
+    ("Nato e cresciuto a Bari, vive ora a Torino.", "Bari"),
+    ("Nati e cresciuti in Sicilia, i due fratelli emigrarono nel 1961.", "Sicilia"),
+    ("Nato e vissuto a Trento, non ha mai lasciato la città.", "Trento"),
+    # Spanish and Portuguese: the first person and the plural of the birth verb, and their forms of "and raised"
+    ("Nací en Valparaíso en 1979.", "Valparaíso"),
+    ("Yo nací y crecí en Medellín.", "Medellín"),
+    ("Nací y me crié en Rosario.", "Rosario"),
+    ("Nací y fui criada en Tucumán.", "Tucumán"),
+    ("Mis abuelos nacieron en Galicia.", "Galicia"),
+    ("Nasci em Coimbra em 1984.", "Coimbra"),
+    ("Nasci e fui criado em Pelotas.", "Pelotas"),
+    ("Nasci e me criei no interior de Goiás.", "Goiás"),
+    ("Nascemos em Luanda e viemos para Lisboa em 1975.", "Luanda"),
+])
+def test_born_and_raised_in_french_and_italian_and_the_first_person_in_spanish_and_portuguese_are_a_birth_cue(text: str, value: str) -> None:
+    """Final step, item 1 (pilot 5b, row 20: 2 birth places without PLACE_OF_BIRTH, the only fail on the default mask). "né(e)" and "nato/a"
+    counted only with a place preposition right after them, and "nací", "nasci" were no cue at all."""
+    assert birth_cue(text, value) == "near" and kind(text, value, "LOCATION") == "place_of_birth"
+
+
+@pytest.mark.parametrize(("born", "birth_place", "other", "other_place"), [
+    # the same new cue: the birth place is near, a home, a place after a new clause and a place of the childhood after the birth date are not
+    ("Née et élevée à Roubaix.", "Roubaix", "Née et élevée à Roubaix, elle habite Lille.", "Lille"),
+    ("Nata e cresciuta a Padova.", "Padova", "Nata e cresciuta a Padova e residente a Verona.", "Verona"),
+    ("Nasci em Faro.", "Faro", "Nasci em 1990 e moro em Faro.", "Faro"),
+    ("Nací en Lima.", "Lima", "Nací en Lima y vivo en Cusco.", "Cusco"),
+    ("Nací y fui criada en Rosario.", "Rosario", "Nací en 1975 y fui criada en Rosario.", "Rosario"),
+    ("Nasci e fui criado em Santos.", "Santos", "Nasci em 1968 e fui criado em Santos.", "Santos"),
+    ("Nací y me crié en Salta.", "Salta", "Nací en 1980 y me crié en Salta.", "Salta"),
+    # the same words without a birth of a person: the first of two brothers, a cream, an idea, births of children
+    ("Il est né et élevé à Nantes.", "Nantes", "L'aîné et élevé chez sa tante à Nantes, il rentre en 1999.", "Nantes"),
+    ("È nata e cresciuta a Mantova.", "Mantova", "La panna è nata e la ricetta arriva da Mantova.", "Mantova"),
+    ("È nata e cresciuta a Bologna.", "Bologna", "L'idea è nata e si è sviluppata a Bologna.", "Bologna"),
+    ("Nacieron en Zaragoza.", "Zaragoza", "Nacieron dos hijos y la familia se mudó a Zaragoza.", "Zaragoza"),
+])
+def test_the_new_birth_cues_do_not_make_another_place_a_place_of_birth(born: str, birth_place: str, other: str, other_place: str) -> None:
+    """Final step, item 1: PLACE_OF_BIRTH is masked by default, so a new cue must not give it to a home or to a place of the childhood."""
+    assert birth_cue(born, birth_place) == "near" and kind(born, birth_place, "LOCATION") == "place_of_birth"
+    assert birth_cue(other, other_place) != "near" and kind(other, other_place, "LOCATION") != "place_of_birth"
+
+
+@pytest.mark.xfail(strict=True, reason="known look-alike of the birth cue: code cannot tell an animal on a meat label from a person")
+def test_the_birth_of_an_animal_on_a_meat_label_is_no_place_of_birth() -> None:
+    """Final step, item 1, the known look-alike of the lead check (1 of 30 other places wrong with the new cue). "Le veau est né et élevé en
+    France" names the origin of a calf. The cue "né et élevé en" reads it as the birth place of a person, as "né en" did before the step
+    ("Le veau est né en France"). The error is a mask too many, not a mask too few. The test is strict: it fails when code gets the case right."""
+    text = "Le veau est né et élevé en France."
+    assert birth_cue(text, "France") != "near" and kind(text, "France", "LOCATION") == "country"
+
+
+@pytest.mark.xfail(strict=True, reason="known look-alikes of the birth cue: code reads no subject and no \"far from\"")
+@pytest.mark.parametrize(("text", "value"), [
+    ("Un'azienda nata e cresciuta in Brianza, oggi presente in dodici paesi.", "Brianza"),  # the subject is a company
+    ("Né et élevé loin de Paris, il découvre la capitale à vingt ans.", "Paris"),  # "far from": the place is not the birth place
+])
+def test_a_company_that_was_born_and_raised_and_a_birth_far_from_a_place_are_no_place_of_birth(text: str, value: str) -> None:
+    """Final step, item 1, fix round 1: two more kinds of look-alike that the reviewer's 60 sentences showed (other places right: 30 of 30
+    before the step, 26 of 30 after; 0 such sentences in 3,729 pilot texts and 21,595 old texts). Like the calf they give a mask too many.
+    "born far from [Paris]" was such a case before the step. The test is strict: it fails when code gets a case right."""
+    assert birth_cue(text, value) != "near" and kind(text, value, "LOCATION") != "place_of_birth"
+
+
+@pytest.mark.parametrize(("text", "value", "cue"), [
+    ("Herr Naci Yilmaz aus Duisburg stellt den Antrag.", "Duisburg", None),
+    ("Mr Naci Demir lives in Hackney.", "Hackney", None),
+    ("Sra. Nasci Oliveira, residente em Braga.", "Braga", None),
+    ("Frau Nasci wohnt in Köln.", "Köln", None),  # fix round 2: "wohnt" does not follow the verb, so the name is no cue ("far" in round 1)
+])
+def test_the_given_name_naci_and_the_surname_nasci_before_a_name_are_no_birth_cue(text: str, value: str, cue: str | None) -> None:
+    """Final step, item 1, fix round 1: "nací" and "nasci" are also names (Naci Yilmaz, Nasci Oliveira), in every language. A place of the
+    sheet right after such a name rejected the document (check_birth_places) and a place of the annotator became PLACE_OF_BIRTH."""
+    assert birth_cue(text, value) == cue and kind(text, value, "LOCATION") != "place_of_birth"
+
+
+@pytest.mark.parametrize(("text", "value"), [
+    ("Naci aus Duisburg stellt den Antrag.", "Duisburg"),  # a small word of another language
+    ("Il sig. Nasci di Milano ha firmato.", "Milano"),
+    ("Contact: Naci (based in Leeds)", "Leeds"),  # a bracket
+    ("Dott. Nasci (sede di Bologna)", "Bologna"),
+    ("Vorname: Naci\nDuisburg", "Duisburg"),  # a line break: the place stands alone in the next line
+    ("Naci Yilmaz aus Duisburg", "Duisburg"),  # a no-break space and two spaces before the surname
+    ("Naci  Yilmaz aus Duisburg", "Duisburg"),
+])
+def test_the_name_naci_or_nasci_before_a_word_that_does_not_follow_the_verb_is_no_birth_cue(text: str, value: str) -> None:
+    """Final step, item 1, fix round 2: the guard of round 1 held only before a word with a capital after one plain space. These seven
+    places of the reviewer were "near" (a PLACE_OF_BIRTH of the annotator, a reject of a sheet place). The name has a capital and no
+    accent; in that form the word is a cue only right before a word that follows the verb (wide_kinds.AFTER_FIRST_PERSON)."""
+    assert birth_cue(text, value) is None and kind(text, value, "LOCATION") != "place_of_birth"
+
+
+@pytest.mark.parametrize(("text", "value"), [
+    ("NACÍ EN SEVILLA EN 1970.", "SEVILLA"),  # "nací" with its accent is no name
+    ("Nací En Sevilla.", "Sevilla"),
+    ("NASCI EM LUANDA.", "LUANDA"),  # without the accent: the word after it is a word of the verb
+])
+def test_the_first_person_of_the_birth_verb_in_a_line_in_capitals_is_a_birth_cue(text: str, value: str) -> None:
+    """Final step, item 1, fix round 2: the guard of round 1 also took the cue from the verb before a word with a capital, so a birth
+    place in a line in capitals or in title case stayed LOCATION."""
+    assert birth_cue(text, value) == "near" and kind(text, value, "LOCATION") == "place_of_birth"
+
+
 @pytest.mark.parametrize(("text", "value", "expected"), [
     ("la exportación de gas natural de Bolivia", "Bolivia", "country"),
     ("o Parque Natural da Madeira", "Madeira", "region_or_state"),

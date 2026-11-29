@@ -7,6 +7,7 @@ import re
 from collections import Counter
 
 import pytest
+from test_taxonomy import luhn
 
 from piily.synth import makers, taxonomy, train_sheets, wide_sheets, wide_write
 from piily.synth.makers import common, contact, registry_finance
@@ -116,10 +117,11 @@ def test_the_pin_of_an_italian_prescription_has_its_labels_after_the_label_step(
 
 
 @pytest.mark.parametrize("document", ["health_hl7_message", "marketing_vcard"])
-def test_the_province_code_of_an_italian_address_is_a_location_on_the_sheet_and_in_the_labelled_text(document):
-    """Lead decision 12 of gate G3, on the sheet (wide_sheets.py) and in the label step (wide_write.py): the code of the province in the
-    region slot of a structured address of an Italian sheet is a district_or_county piece with the class LOCATION, the sheet passes
-    check_sheet, and the label step puts a LOCATION span on the code in a text that holds the address as the sheet shows it."""
+def test_the_province_code_of_an_italian_address_is_a_region_code_on_the_sheet_and_in_the_labelled_text(document):
+    """Item S12 of batch 5 (in place of lead decision 12 of gate G3), on the sheet (wide_sheets.py) and in the label step (wide_write.py):
+    the code of the province in the region slot of a structured address of an Italian sheet is a piece of the code type with the class
+    REGION_OR_COUNTRY (the slot decides the class of a letter code), no piece of the address is a district_or_county, the sheet passes
+    check_sheet, and the label step puts a REGION_OR_COUNTRY span on the code in a text that holds the address as the sheet shows it."""
     seen = 0
     for seed in range(20):
         sheet = sheet_of(document, "IT", seed)
@@ -128,12 +130,42 @@ def test_the_province_code_of_an_italian_address_is_a_location_on_the_sheet_and_
             if value.entity_type != "address_structured_syntax":
                 continue
             pieces = {value.text[piece.start:piece.end]: piece for piece in value.pieces}
-            province = next(text for text, piece in pieces.items() if piece.entity_type == "district_or_county")
-            assert re.fullmatch("[A-Z]{2}", province) and pieces[province].label_class == "LOCATION", value
-            codes = [text for text, piece in pieces.items() if piece.entity_type == "region_or_country_code_in_address_field"]
-            assert codes in ([], ["ITA"]), value  # the code type is left to the ISO code of the country (HL7)
+            province, *country_code = [text for text, piece in pieces.items() if piece.entity_type == "region_or_country_code_in_address_field"]
+            assert re.fullmatch("[A-Z]{2}", province) and pieces[province].label_class == "REGION_OR_COUNTRY", value
+            assert country_code in ([], ["ITA"]), value  # the other value of the code type is the ISO code of the country (HL7)
+            assert "district_or_county" not in {piece.entity_type for piece in value.pieces}, value
             text = "\n".join(f"{other.cue}: {other.text}" if other.cue else other.text for other in sheet.values if not other.insert and other.block is None)
             found = {(text[span.start:span.end], span.label) for span in wide_write.label(text, sheet, {})}
             assert {(piece_text, piece.label_class) for piece_text, piece in pieces.items()} <= found, (sheet.id, value.text)
             seen += 1
     assert seen >= 8
+
+
+# The code of a card scheme on the line of the form of payment of a reservation -> the first digits and the length of its numbers.
+FOP_SCHEMES = {"VI": ("4", 16), "CA": ("5[1-5]|2[2-7]", 16), "AX": ("3[47]", 15)}
+
+
+@pytest.mark.parametrize("country", COUNTRIES)
+def test_the_sheet_of_a_reservation_dump_shows_the_card_as_its_form_of_payment(country):
+    """Item 5 of the final step, with the sheet builder (wide_sheets.py, package sheets). The card of a reservation is one sheet value
+    "CC<scheme><number>/<MMYY>" under the cue FOP (registry_finance.FOP_CARD_FORMAT) with two pieces, the number (PAYMENT_CARD) and
+    the expiry (CARD_EXPIRY), and the code of the scheme fits the number. The sheet builder makes it a placed value (the nearest
+    design of the design note: the four digits of the expiry get a span only inside a copy of the whole value). The sheet holds no
+    other card value: an expiry, a code or last digits of its own would not agree with the line."""
+    seen = 0
+    for seed in range(30):
+        sheet = sheet_of("travel_pnr_dump", country, seed)
+        wide_write.check_sheet(sheet)
+        assert not [value for value in sheet.values if value.entity_type.startswith("card_")], sheet.id
+        for value in sheet.values:
+            if value.entity_type != "payment_card_number":
+                continue
+            code, number, expiry = re.fullmatch(r"CC(VI|CA|AX)(\d{15,16})/(\d{4})", value.text).groups()
+            start, length = FOP_SCHEMES[code]
+            assert re.match(start, number) and len(number) == length and luhn(number), (sheet.id, value.text)
+            assert [(value.text[piece.start:piece.end], piece.label_class, piece.entity_type) for piece in value.pieces] == [
+                (number, "PAYMENT_CARD", "payment_card_number"), (expiry, "CARD_EXPIRY", "card_expiry_date")], (sheet.id, value)
+            assert (value.cue, value.format, value.insert) == ("FOP", registry_finance.FOP_CARD_FORMAT, False), (sheet.id, value)
+            assert value.match == "placed_occurrence", (sheet.id, value)  # the part of package sheets
+            seen += 1
+    assert seen >= 5

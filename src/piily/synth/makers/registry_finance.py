@@ -29,7 +29,8 @@ How a value is made (_make):
   the start of that syntax. A placed type whose form has a syntax stands in that syntax on every layout that is no field
   or cell layout: the UUID of a person and a short encoded template have a label only in the field or the path that
   names them ('"user_id": "3f2a9c1e-..."', "/users/3f2a9c1e-...", 'iris_template="kR3m..."'), never alone in a sentence.
-- Form.pieces splits a value in labelled pieces (a US routing number and its account number).
+- Form.pieces splits a value in labelled pieces (a US routing number and its account number). Where the pieces have several entity
+  types the builder gives them itself (Split): the card number and the expiry of the form of payment of a reservation.
 - Form.insert marks a value that a writer cannot copy: track data, a 64-character hash, an extended public key and
   the special characters of a cheque code line.
 - Made.style names the way the value is written (_style_of): the shape of a value without letters ("99-99-99"), else the
@@ -93,6 +94,8 @@ How a value is made (_make):
 - The references that stand in the head of a file, outside its records (HEAD_REFERENCES; lead decision B12): the id of the message
   and of the batch of an ISO 20022 file are REFERENCE_NUMBER like field :20: and EndToEndId. The sheet builder puts them on the sheet
   (head_references), each under its tag.
+- The line of blocks 1 and 2 of a SWIFT message (SWIFT_HEADERS; batch 5, item M1): the MT103 and the MT940 start with it. The sheet
+  builder puts it on the sheet whole (swift_header); the bank codes of the sender and of the receiver are its two labelled pieces.
 
 Values are random and fictional; check digits are computed here from the public rules. Bank, maker, court and county
 codes come from short lists of real public codes, because they are part of the format.
@@ -904,6 +907,38 @@ def _expiry(rng: random.Random, context: Context) -> tuple[int, int]:
     return months // 12, months % 12 + 1
 
 
+# The line of the form of payment of a reservation (FOP) holds a card payment as one string: "CC", the two letters of the card scheme,
+# the card number without a space, "/" and the expiry as MMYY ("CCVI4200297727693105/0929"). The form and the three codes are from
+# memory: no source was read (the writers of pilots 5 and 5b wrote no other code of two letters on the 58 FOP lines of their
+# reservation dumps). Item 5 of the final step: the sheet gives the string whole, with the number and the expiry as its two labelled
+# pieces. Until then the sheet gave the number alone: in pilot 5b 6 of 38 FOP lines had a tail glued to the number and 4 documents
+# were rejected "value missing: payment_card_number".
+FOP_CARD_FORMAT = "form of payment of a reservation"
+# The code of a card scheme on that line -> the starts and the length of its numbers, and its share (the weights of the formats of
+# these schemes in FORMS). A scheme without a sure code is not made on a reservation: Discover, Maestro, JCB, UnionPay, Elo, Hipercard
+# and Carnet.
+FOP_SCHEMES = {"VI": (VISA, 16, 4), "CA": (MASTERCARD, 16, 3), "AX": (AMEX, 15, 1)}
+
+
+def _fop_card(rng: random.Random, context: Context) -> Split:
+    """The card of the form of payment of a reservation, with the code of the scheme of its number: the number and the expiry (MMYY) are
+    the two labelled pieces. The number is drawn again until it is no sample number of public documentation: _built looks at the
+    whole value, which is never one."""
+    code = rng.choices(tuple(FOP_SCHEMES), weights=[share for _, _, share in FOP_SCHEMES.values()])[0]
+    prefixes, length, _ = FOP_SCHEMES[code]
+    number = _pan(rng, prefixes, length)
+    while _is_reserved(number):
+        number = _pan(rng, prefixes, length)
+    year, month = _expiry(rng, context)
+    return Split([(f"CC{code}", ""), (number, "payment_card_number"), ("/", ""), (f"{month:02d}{year % 100:02d}", "card_expiry_date")])
+
+
+def _in_reservation(context: Context) -> bool:
+    """True on the sheet of a reservation dump (a file of the syntax PNR). No other document holds a line of the form of payment, and a
+    value that is made outside a sheet is no such line."""
+    return SYNTAX_FILES.get(context.document_type) == "PNR"
+
+
 def _expiry_text(template: str) -> Builder:
     def build(rng: random.Random, context: Context) -> str:
         year, month = _expiry(rng, context)
@@ -1520,15 +1555,16 @@ def _court_case_de(rng: random.Random, context: Context) -> str:
 # has the serial of its year, a slash and the 2-digit year; from 1989 on the letter of the court and a hyphen stand in front (C for the
 # Court of Justice, T for the General Court). The texts of the Court write the non-breaking hyphen, other texts the plain one.
 EU_COURT_SINCE = 1989
-EU_COURT_FIRST_YEAR = 1954
 EU_HYPHENS = ("\u2011", "\u2011", "\u2011", "-")
 # The document types whose own case is a case of the EU courts: an opinion or a judgment of a higher court, and the rows that were cut
 # from one. Review of gate G3: with every document of the domains legal and media, 51 of 61 court numbers of 1,500 sheets had a form
 # of the EU courts ("Case reference 197/73" on a British summons, "R.G. C‑137/22" in an Italian text), 38 of 38 in the six countries
 # of EU law without a verified national form. Every other document has the national form of its country, or no court number.
+# Batch 5, item S7: the own number never has the form of the years before 1989 ("106/77"). Until then the rows cut from a judgment
+# could hold it, and in pilot 5 it read wrong on 8 of 15 such sheets (5 unclear, 2 ok): its year, 1954 to 1988, had no link to the
+# date of the sheet, and a row sheet is never old. A citation keeps the old numbers (_eu_citation).
 EU_COURT_DOCUMENTS = frozenset({"legal_case_law_opinion", "legal_citation_rows"})
-EU_OLD_CASE_DOCUMENTS = frozenset({"legal_citation_rows"})  # rows cut from an old judgment: the number of the years before the letters
-if not EU_OLD_CASE_DOCUMENTS <= EU_COURT_DOCUMENTS <= {document.id for document in taxonomy.DOCUMENT_TYPES if "court_case_number" in document.entity_types}:
+if not EU_COURT_DOCUMENTS <= {document.id for document in taxonomy.DOCUMENT_TYPES if "court_case_number" in document.entity_types}:
     raise ValueError("EU_COURT_DOCUMENTS names a document type that does not list court_case_number")
 PT_COURT_CODES = ("T8LSB", "T8PRT", "T8CBR", "T8BRG", "T8FAR", "T8STB", "T8VIS", "T8AVR", "T9LSB", "YRLSB")  # from memory (decision D43)
 ROMAN = ("I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII")
@@ -1554,11 +1590,6 @@ def _eu_number(rng: random.Random, court: str, year: int) -> str:
 
 def _eu_case(court: str) -> Builder:
     return lambda rng, context: _eu_number(rng, court, _court_year(rng, context))
-
-
-def _eu_case_before_1989(rng: random.Random, context: Context) -> str:
-    """The number of a case of the years before the letters: the own number of an old judgment, in the rows that a later text cuts from it."""
-    return _eu_number(rng, "C", rng.randint(EU_COURT_FIRST_YEAR, min(EU_COURT_SINCE - 1, context.today.year)))
 
 
 def _since(year: int) -> Callable[[Context], bool]:
@@ -2378,6 +2409,16 @@ CARD_SALE_DOMAINS = _at("payments", "retail", "support", "gaming", "gambling", "
 SOFTWARE_DOMAINS = frozenset({"software", "devops", "it_helpdesk", "workplace"})  # their documents name a ticket or an order, never an invoice
 ACCESS_DOMAINS = _at("security", "it_helpdesk", "police", "smart_home", "workplace", "real_estate")  # the files of a door or badge system
 DEED_DOMAINS = _at("real_estate", "banking", "tax", "public_admin", "investment")  # the deed of a notary: a sale, a loan, a will, a company
+# The formats of order_invoice_ticket_number whose cue names a ticket of a service desk (TICKET_LABELS), and the document types that
+# list a travel number with this type as its labelled neighbour (taxonomy.LABELLED_TWINS). Item M3 of batch 5: in pilot 5, 13 of 98
+# sheets with such a pair had a ticket word as the cue of the neighbour ("Ticket-Nr." beside the number of a travel ticket). It
+# reads as a TRAVEL_BOOKING_REFERENCE (masked) and the span is REFERENCE_NUMBER (not masked): 3 of the 10 accepted texts were wrong
+# for sure. No ticket format fits such a document type; "order" and "invoice" serve the neighbour there. The rule is by document
+# type: a maker sees the values of one person alone, and the order number can stand on the sheet before the travel number.
+TICKET_FORMATS = ("ticket", "ITSM")
+TRAVEL_TWIN_DOCUMENTS = frozenset(document.id for document in taxonomy.DOCUMENT_TYPES
+                                  if any(taxonomy.LABELLED_TWINS.get(entity_type_id) == "order_invoice_ticket_number" for entity_type_id in document.entity_types))
+_no_travel_twin = _outside(*TRAVEL_TWIN_DOCUMENTS)
 
 
 # ---------- the formats: entity type id -> description of the taxonomy format -> Form ----------
@@ -2653,6 +2694,7 @@ FORMS: dict[str, dict[str, Form]] = {
         "Mastercard": Form(_card(MASTERCARD), weight=3),
         "Amex, 15 digits shown 4-6-5": Form(_card(AMEX, (4, 6, 5))),
         "unbroken": Form(_card_unbroken, weight=2),
+        FOP_CARD_FORMAT: Form(_fop_card, fits=_in_reservation),
         "Discover": Form(_card(DISCOVER), weight=0.5, countries=("US",)),  # issued in the United States (from memory, not checked against a source)
         "Maestro": Form(_card(MAESTRO), weight=0.5),
         "JCB": Form(_card(JCB), weight=0.5),
@@ -2783,9 +2825,10 @@ FORMS: dict[str, dict[str, Form]] = {
         "order": Form(_shape("ORD-######", "ORD-#######", "ORD######", "SO-######", "PO-######"), weight=2, labels=ORDER_LABELS, domains=ORDER_DOMAINS),
         "marketplace style": Form(_shape("%##-#######-#######"), labels=ORDER_LABELS, domains=_at("retail", "logistics", "payments", "support", "marketing")),
         "invoice": Form(_invoice_number, weight=2, labels=INVOICE_LABELS, domains=frozenset(taxonomy.DOMAIN) - SOFTWARE_DOMAINS),
-        "ticket": Form(_ticket_number, labels=TICKET_LABELS, domains=TICKET_DOMAINS | _at("retail", "travel", "logistics", "payments", "automotive", "utilities",
-                                                                                           "smart_home", "gaming", "gambling", "social")),
-        "ITSM": Form(_shape("INC00#####", "INC0######", "REQ00#####", "CHG00#####", "RITM0######"), labels=TICKET_LABELS, domains=TICKET_DOMAINS),
+        "ticket": Form(_ticket_number, labels=TICKET_LABELS, fits=_no_travel_twin,
+                       domains=TICKET_DOMAINS | _at("retail", "travel", "logistics", "payments", "automotive", "utilities", "smart_home", "gaming", "gambling", "social")),
+        "ITSM": Form(_shape("INC00#####", "INC0######", "REQ00#####", "CHG00#####", "RITM0######"), labels=TICKET_LABELS, fits=_no_travel_twin,
+                     domains=TICKET_DOMAINS),
     },
     "transaction_reference": {
         # a card payment belongs to a sale (a bank statement shows no authorisation code), a credit transfer to an account, a wage or an invoice
@@ -2883,7 +2926,6 @@ FORMS: dict[str, dict[str, Form]] = {
             _eu_case("C"), weight=7, documents=EU_COURT_DOCUMENTS, fits=_since(EU_COURT_SINCE + 5)),
         "EU General Court (GB, IE, FR, BE, ES, DE, AT, IT, PT), T + hyphen + serial/2-digit year": Form(
             _eu_case("T"), weight=1.5, documents=EU_COURT_DOCUMENTS, fits=_since(EU_COURT_SINCE + 5)),
-        "EU Court before 1989 (GB, IE, FR, BE, ES, DE, AT, IT, PT), serial/2-digit year": Form(_eu_case_before_1989, weight=0.5, documents=EU_OLD_CASE_DOCUMENTS),
     },
     "case_citation": {
         # 3 of 4 citations of a country with a supreme-court form are of the EU courts: their dates reach back to 1960 (decision D40, E1)
@@ -2969,6 +3011,9 @@ FORMS: dict[str, dict[str, Form]] = {
         "first letter and domain": Form(_masked_email_ends, labels=MASKED_EMAIL_LABELS),
     },
 }
+if any((form.labels is TICKET_LABELS) != (name in TICKET_FORMATS) or (name in TICKET_FORMATS) != (form.fits is _no_travel_twin)
+       for name, form in FORMS["order_invoice_ticket_number"].items()):
+    raise ValueError("order_invoice_ticket_number: TICKET_FORMATS must name the formats with a ticket word as their cue, and only they are kept off TRAVEL_TWIN_DOCUMENTS")
 
 # ---------- a number stands beside what it is the number of ----------
 
@@ -3113,11 +3158,16 @@ SYNTAX_TAGS: dict[str, dict[str, dict[str, tuple[str, ...]]]] = {
         "order_accession_specimen_or_report_number": {"order": ("OBR-2",), "accession": ("OBR-3",), "specimen": ("SPM-2",)},
         **{entity_id: {"": ("PID-3 SS" if entity_id in _SOCIAL_INSURANCE else "PID-3 NI",)} for entity_id in _HL7_PATIENT_NUMBERS},
     },
+    # FOP is the line of the form of payment: it holds a card as one string with the code of its scheme and its expiry ("FOP
+    # CCVI4869.../0929"; from memory, decision D43), so a reservation takes only that format of a card number (FOP_CARD_FORMAT). Item
+    # S3 of batch 5 gave the sheet the unbroken number alone: in pilot 5, 7 of 18 reservation dumps wrote the true form and were
+    # rejected, and the 8 accepted texts with a card wrote an untrue form with groups of digits. Item 5 of the final step gives the
+    # sheet the whole string.
     # RMK is a remark line of a reservation: an agency writes the number of its invoice there (from memory, decision D43; the tag RM
     # of one reservation system reads as a Spanish key, common.key_language, and is not used). It is the line of the labelled neighbour
     # of the booking reference (taxonomy.LABELLED_TWINS): until wave 3 of round 5 the syntax had no tag for it, and 13 of 61 booking
     # references of a plan stood without their neighbour.
-    "PNR": {**dict.fromkeys(_PASSPORTS, {"": ("SSR DOCS",)}), "payment_card_number": {"": ("FOP",)}, "flight_booking_reference": {"": ("RLOC",)},
+    "PNR": {**dict.fromkeys(_PASSPORTS, {"": ("SSR DOCS",)}), "payment_card_number": {FOP_CARD_FORMAT: ("FOP",)}, "flight_booking_reference": {"": ("RLOC",)},
             "order_invoice_ticket_number": {"invoice": ("RMK",)}},
     "iCalendar": {"url_public": {"": ("URL", "LOCATION")}},
     "LDIF": {"windows_or_directory_login": {"LDAP uid": ("uid",), "domain login": ("sAMAccountName",), "UPN": ("userPrincipalName",)},
@@ -3203,9 +3253,29 @@ FILE_TAGS: dict[str, dict[str, str | dict[str, str]]] = {
     "software_ldif_export": {"person_full_name": "cn", "person_given_name": "givenName", "person_family_name": "sn", "EMAIL": "mail",
                              "PHONE": "telephoneNumber", "password_hash": "userPassword"},
 }
-# The tags that the makers of the machine formats give by themselves (contact.py), by syntax: they are kept.
+# The line of blocks 1 and 2 of a SWIFT message (the basic header and the application header), which stands in front of the block of
+# the tagged fields: document type -> the message type that block 2 names. Item M1 of batch 5: in pilot 5, 1 of 22 MT103 and 3 of 24
+# MT940 texts were accepted, and 39 of 42 rejects came from this line (32 texts glued a bank code of the sheet into "{1:F01...}", 7
+# invented a sender code): the sheet asked for block 1 and gave no bank code for it. The module gives the line whole (swift_header),
+# as one value of SWIFT_HEADER_TYPE with the tag of block 1 as its cue; the bank codes of the sender and of the receiver are its
+# two labelled pieces. The tag is a tag of the maker (MAKER_TAGS): a row of SYNTAX_TAGS with the format of the line alone would
+# refuse every ordinary format of a bank code (in_syntax), and the ":86:" code would leave the MT940.
+# The layout, from memory (decision D43): "{1:" F 01, the address of the sender (bank code of 8 characters, the letter of its logical
+# terminal, the branch XXX), a session number of 4 digits and a sequence number of 6 digits; "{2:" I for a message that the sender
+# gives in, the message type, the address of the receiver (bank code, X, branch XXX) and the priority N. A statement that a bank
+# has sent shows the output form of block 2 at the receiver; the line keeps the input form for both messages.
+SWIFT_HEADER_TYPE = "bic_swift"
+SWIFT_HEADER_TAG = "{1:"
+SWIFT_HEADER_FORMAT = "basic and application header of a SWIFT message"
+SWIFT_HEADERS = {"banking_swift_mt103": "103", "banking_mt940_statement": "940"}
+_SWIFT_BANK_CODE = "8 characters"  # the format of SWIFT_HEADER_TYPE of the two bank codes of the line
+SWIFT_RECEIVER_TRIES = 10  # how often the code of the receiver is drawn until it differs from the code of the sender
+if not set(SWIFT_HEADERS) <= set(SYNTAX_FILES) or taxonomy.ENTITY[SWIFT_HEADER_TYPE].label_class != "BANK_ROUTING_CODE":
+    raise ValueError("SWIFT_HEADERS names a document type that is no file of a fixed syntax, or its type is no bank code")
+# The tags that the makers give by themselves, by syntax: they are kept. The makers of the machine formats (contact.py), and the line
+# of blocks 1 and 2 of a SWIFT message (swift_header).
 MAKER_TAGS = {"HL7 v2": ("PID-5", "PID.5", "PID-7", "PID-11", "PID.11", "XAD"), "PNR": ("PAX", "DOCS", "SSR CTCM", "CTCM", "SSR CTCE", "CTCE"),
-              "vCard": ("N", "ADR", "BDAY"), "LDIF": ("CN", "DN")}
+              "vCard": ("N", "ADR", "BDAY"), "LDIF": ("CN", "DN"), **{SYNTAX_FILES[document_id]: (SWIFT_HEADER_TAG,) for document_id in SWIFT_HEADERS}}
 # A message with one field for each party: document type -> the role of a person in its scene (taxonomy.SCENE) -> the tag of the
 # field of that party. The field holds the account line, the name and the address of the party (MT103: [/34x] 4*35x, see
 # SYNTAX_TAGS), so every value of a person with such a role stands under the tag of the role (syntax_tags, file_tag). Item C3 of
@@ -3249,6 +3319,28 @@ def head_references(rng: random.Random, context: Context) -> list[Made]:
         value = build(rng, context)
         made.append(Made(value, 0, len(value), _HEAD_FORMAT.format(tag), tag, style=_style_of(value)))
     return made
+
+
+def swift_header(rng: random.Random, context: Context) -> Made | None:
+    """The line of blocks 1 and 2 of the SWIFT message of the document (SWIFT_HEADERS), as one value of SWIFT_HEADER_TYPE with
+    SWIFT_HEADER_TAG as the cue: the bank code of the sender and the bank code of the receiver, two different codes, are its two
+    pieces. None for every other document. The code of the receiver is drawn SWIFT_RECEIVER_TRIES times at most: a format of the bank
+    code that gives one code only stops the build with an error."""
+    message = SWIFT_HEADERS.get(context.document_type)
+    if message is None:
+        return None
+    code = FORMS[SWIFT_HEADER_TYPE][_SWIFT_BANK_CODE]
+    sender = _built(code, rng, context, None)
+    for _ in range(SWIFT_RECEIVER_TRIES):
+        receiver = _built(code, rng, context, None)
+        if receiver != sender:
+            break
+    else:
+        raise RuntimeError(f"{context.document_type}: {SWIFT_RECEIVER_TRIES} draws of the bank code of the receiver all gave the code of the sender {sender!r}")
+    line = Split([("{1:F01", ""), (sender, SWIFT_HEADER_TYPE), (f"{rng.choice(UPPER)}XXX{random_digits(rng, 10)}}}{{2:I{message}", ""),
+                  (receiver, SWIFT_HEADER_TYPE), ("XXXXN}", "")])
+    parts = _pieces(code, line, 0)
+    return Made(str(line), parts[0].start, parts[-1].end, SWIFT_HEADER_FORMAT, SWIFT_HEADER_TAG, parts)
 
 
 def file_tag(document_type: str, entity_type_id: str, made: Made, role: str = "") -> str | None:
@@ -3368,7 +3460,8 @@ def _style_of(value: str) -> str:
 
 def _fits(form: Form, context: Context, age: int) -> bool:
     """True if the format agrees with the other values of the sheet, with the domain and the type of the document and with the age of the
-    person. Every format fits a value that is made outside a sheet (domain "")."""
+    person. A value that is made outside a sheet (domain "") has no domain and no document type: every format fits it but one whose
+    own rule says no (Form.fits: the form of payment of a reservation)."""
     in_domain = not form.domains or not context.domain or context.domain in form.domains
     in_document = not form.documents or not context.document_type or context.document_type in form.documents
     return in_domain and in_document and age >= form.min_age and (form.fits is None or form.fits(context))
