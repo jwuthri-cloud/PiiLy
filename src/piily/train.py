@@ -8,8 +8,23 @@ an error.
 - v0: BIO tags over the ten MUST_MASK labels (21 tags). Spans with an OPTIONAL label are "O".
 - v1: BIO tags over the 56 classes (113 tags). v2: BIO tags over the 70 classes (141 tags). A v1 or v2 document must
   have every annotated class of its label space in meta["annotated_classes"]: a class that was not annotated would
-  train as "O", and there is no loss mask. A v2 file may hold new documents and old documents with v2 labels
-  (meta["relabel"], piily.synth.wide_remap).
+  train as "O". The one exception is a partly labelled document (below). A v2 file may hold new documents and old
+  documents with v2 labels (meta["relabel"], piily.synth.wide_remap).
+Partly labelled documents (public data sets that label only some of the classes): a v1 or v2 document with
+meta["labelled_classes"] says which classes its spans cover. It needs no full meta["annotated_classes"]. A token
+inside a span trains as in any document. A token with the tag "O" may be a value of a class that the document does
+not label, so its loss is
+    -log(P("O") + the sum of P(tag) over the B- and I- tags of the classes outside meta["labelled_classes"]):
+the model is not pushed to "O" there, and it is still pushed away from every labelled class. The loss of a batch is
+the mean over its tokens, in float32. A batch without such a document trains with the loss of the model, as before.
+A list with a name that is not a class, a span of a class outside the list and a class of meta["annotated_classes"]
+outside the list are errors. So is a run where every document is partly labelled: validation needs full documents.
+Transfer documents (distillation, off without --transfer): --transfer names document files that train on a teacher
+alone, and --soft-targets names .npz files with the tag probabilities of the teacher for every token of these
+documents (ids, doc_ptr, offsets, tags, probs, exact_rows, exact_probs; the tokens and the tags must be those of this
+run). The spans of a transfer document are not read; the loss of each of its tokens is KL(teacher || model). The
+--train documents keep their loss (above). A batch can hold windows of both kinds; its loss is the mean over its
+tokens, in float32. A transfer document is never held out. Without --transfer the trainer is unchanged.
 Where two trained spans overlap, the span of a class that a mask policy holds stays, then the longer one. Every
 token that shares a character with a span takes its tag: B- on the first token, I- on the others. A token that
 two spans share (two values in one word) goes to the span of a class that a mask policy holds, then to the later span.
@@ -25,7 +40,8 @@ bf16 autocast when CUDA is available (bf16 needs no gradient scaler). The weight
 float32, also when the encoder folder stores them in half precision. The batches of an
 epoch depend only on (--seed, epoch); a batch holds windows of similar length.
 
-Validation: --val-share of the documents is held out by document id and --seed. After
+Validation: --val-share of the fully labelled documents is held out by document id and --seed (a partly labelled
+document always trains: its missing labels would count as false masks). After
 each epoch they run through the inference code (LocalTokenClassifier: windows, merge_windows,
 the mask decision of the "legacy" policy, see detectors.piily_local) and piily.scoring.score_docs,
 with v0 labels on both sides (policy.legacy_doc), so v0, v1 and v2 models are kept by the same rule.
@@ -48,7 +64,8 @@ Output in --out:
     run.json        arguments, label space, package versions, git commit, numbers of documents, windows and tokens,
                     spans_per_class (the spans of the training documents that train, for every label of the model;
                     the labels with 0 spans are also printed) and relabel_steps (training documents per value of
-                    meta["relabel"]["steps"]; "none" for a document without it)
+                    meta["relabel"]["steps"]; "none" for a document without it) and partial_docs (partly labelled
+                    training documents per source)
     checkpoint.pt   model, optimiser, scheduler, RNG states, step, epoch and the metric lines so far
 
 Resume: checkpoint.pt is written every --save-steps steps and at the end of each epoch.
@@ -98,6 +115,9 @@ VAL_POLICY = "legacy"  # the mask policy of validation
 VAL_RATES = ("miss_rate", "overmask_rate", "span_recall_full", "span_recall_touched", "span_precision")
 
 Window = tuple[list[int], list[int]]  # (input ids, labels), special tokens included
+PARTIAL = "labelled_classes"  # meta key of a partly labelled document: the classes that its spans cover
+NO_GOLD = -1  # label of a token of a --transfer document: it trains on the teacher alone
+Teacher = dict[str, tuple[np.ndarray, np.ndarray]]  # document id -> (token offsets, (tokens x tags) float32 probabilities)
 
 
 def training_spans(spans: list[Span], space: str) -> list[Span]:
@@ -155,8 +175,98 @@ def build_windows(docs: list[Doc], tagger: LocalTokenClassifier, space: str) -> 
     return data, n_tokens
 
 
+def open_tags(doc: Doc, space: str) -> frozenset[int]:
+    """The tag ids that an "O" token of the document may also have: the B- and I- tags of the classes it does not label.
+
+    Empty for a document without meta["labelled_classes"]: every class is labelled. Errors: the list on a v0 document,
+    a value that is not a list of one or more names, a name that is not a class of the label space, a span of a
+    class outside the list, a class of meta["annotated_classes"] outside the list.
+    """
+    if PARTIAL not in doc.meta:
+        return frozenset()
+    name = f"{doc.source}/{doc.id}"
+    if space == V0:
+        raise ValueError(f"{name}: meta[{PARTIAL!r}] needs a label space with classes, and the document is v0")
+    names = doc.meta[PARTIAL]
+    if not isinstance(names, list) or not names or not all(isinstance(label, str) for label in names):
+        raise ValueError(f"{name}: meta[{PARTIAL!r}] must be a list of one or more class names, not {names!r}")
+    labelled = set(names)
+    if unknown := sorted(labelled - TRAINED[space]):
+        raise ValueError(f"{name}: meta[{PARTIAL!r}] names {unknown}, which are not classes of {space}")
+    if outside := sorted({span.label for span in doc.spans} - labelled):
+        raise ValueError(f"{name}: the document has spans of {outside}, which are not in meta[{PARTIAL!r}]")
+    if outside := sorted(set(doc.meta["annotated_classes"]) - labelled):
+        raise ValueError(f"{name}: meta['annotated_classes'] names {outside}, which are not in meta[{PARTIAL!r}]")
+    return frozenset(TAG_IDS[space][f"{prefix}-{label}"] for label in TRAINED[space] - labelled for prefix in "BI")
+
+
+def build_partial_windows(docs: list[Doc], tagger: LocalTokenClassifier, space: str) -> tuple[list[Window], list[frozenset[int]], int]:
+    """build_windows(), and for each window the open tags of its document (open_tags(): empty for a fully labelled one)."""
+    data: list[Window] = []
+    open_sets: list[frozenset[int]] = []
+    shared: dict[frozenset[int], frozenset[int]] = {}  # one object per distinct set: a data set has a few sets and many windows
+    n_tokens = 0
+    for doc in docs:
+        doc_windows, doc_tokens = build_windows([doc], tagger, space)
+        tags = open_tags(doc, space)
+        data += doc_windows
+        open_sets += [shared.setdefault(tags, tags)] * len(doc_windows)
+        n_tokens += doc_tokens
+    return data, open_sets, n_tokens
+
+
+def load_teacher(paths: list[Path], space: str) -> Teacher:
+    """The teacher probabilities of the --soft-targets files, per document id. Each row is scaled to the sum 1."""
+    teacher: Teacher = {}
+    for path in paths:
+        with np.load(path) as data:
+            if [str(tag) for tag in data["tags"]] != TAGS[space]:
+                raise ValueError(f"{path}: the columns are not the {len(TAGS[space])} tags of the label space {space}")
+            probs = data["probs"].astype(np.float32)
+            probs[data["exact_rows"]] = data["exact_probs"]
+            ids, doc_ptr, offsets = [str(doc_id) for doc_id in data["ids"]], data["doc_ptr"], data["offsets"]
+        sums = probs.sum(axis=1, keepdims=True)
+        if not (np.abs(sums - 1) < 1e-2).all():
+            raise ValueError(f"{path}: a row of probabilities does not sum to 1")
+        probs /= sums
+        for index, doc_id in enumerate(ids):
+            if doc_id in teacher:
+                raise ValueError(f"the --soft-targets files repeat the document {doc_id}")
+            rows = slice(doc_ptr[index], doc_ptr[index + 1])
+            teacher[doc_id] = (offsets[rows], probs[rows])
+    return teacher
+
+
+def build_transfer_windows(docs: list[Doc], tagger: LocalTokenClassifier, teacher: Teacher) -> tuple[list[Window], list[np.ndarray], int]:
+    """The training windows of the --transfer documents, the teacher rows of the content tokens of each window, and the
+    number of document tokens. The spans are not read: every content token has the label NO_GOLD.
+
+    A document without teacher rows, or with other tokens than the teacher file has, is an error.
+    """
+    data: list[Window] = []
+    rows: list[np.ndarray] = []
+    n_tokens = 0
+    for doc in docs:
+        encoding = tagger.tokenizer.encode(doc.text, add_special_tokens=False)
+        if not encoding.ids:
+            continue
+        if doc.id not in teacher:
+            raise ValueError(f"{doc.source}/{doc.id}: the --soft-targets files have no rows for this document")
+        offsets, probs = teacher[doc.id]
+        if offsets.tolist() != [list(pair) for pair in encoding.offsets]:
+            raise ValueError(f"{doc.source}/{doc.id}: the tokens of the --soft-targets file are not the tokens of this run")
+        n_tokens += len(encoding.ids)
+        data += cut_windows(encoding.ids, [NO_GOLD] * len(encoding.ids), tagger.window_size, tagger.spec.overlap_tokens, tagger.prefix, tagger.suffix)
+        rows += [probs[start:end] for start, end in windows(len(encoding.ids), tagger.window_size, tagger.spec.overlap_tokens)]
+    return data, rows, n_tokens
+
+
 def load_docs(paths: list[Path]) -> tuple[list[Doc], str]:
-    """The documents of the files and their label space. A mix of label spaces and a v1 or v2 document with a class that is not annotated are errors."""
+    """The documents of the files and their label space.
+
+    Errors: a mix of label spaces; a v1 or v2 document with a class that is not annotated, unless it is partly
+    labelled (meta["labelled_classes"]); a partly labelled document with a wrong list (open_tags()).
+    """
     docs = [doc for path in paths for doc in read_jsonl(path)]
     for doc in docs:
         check_doc(doc)
@@ -166,10 +276,11 @@ def load_docs(paths: list[Path]) -> tuple[list[Doc], str]:
     if len(spaces) != 1:
         raise ValueError(f"the --train files must hold documents of one label space, found {spaces}")
     space = spaces[0]
-    if space != V0:
-        for doc in docs:
-            if missing := sorted(annotated_classes(space) - set(doc.meta["annotated_classes"])):
-                raise ValueError(f"{doc.source}/{doc.id}: the classes {missing} are not annotated: a {space} model trains only on fully annotated documents")
+    for doc in docs:
+        if PARTIAL in doc.meta:
+            open_tags(doc, space)  # raises on a wrong list
+        elif space != V0 and (missing := sorted(annotated_classes(space) - set(doc.meta["annotated_classes"]))):
+            raise ValueError(f"{doc.source}/{doc.id}: the classes {missing} are not annotated: a {space} model trains only on fully annotated documents")
     return docs, space
 
 
@@ -187,12 +298,15 @@ def span_counts(docs: list[Doc], space: str) -> dict[str, dict[str, int]]:
 def split_docs(docs: list[Doc], val_share: float, seed: int) -> tuple[list[Doc], list[Doc]]:
     """(training, held-out) documents.
 
-    Documents are ranked by a hash of (seed, id) and the first round(val_share * n) are held
-    out, so the split does not depend on the order of the files or of their lines.
+    Documents are ranked by a hash of (seed, id) and the first round(val_share * n) of the n fully labelled
+    documents are held out, so the split does not depend on the order of the files or of their lines.
+    A partly labelled document (meta["labelled_classes"]) is never held out.
     """
     ranked = sorted(docs, key=lambda doc: hashlib.sha256(f"{seed}:{doc.id}".encode()).hexdigest())
-    n_val = round(val_share * len(docs))
-    return ranked[n_val:], ranked[:n_val]
+    full = [doc for doc in ranked if PARTIAL not in doc.meta]
+    held_out = full[:round(val_share * len(full))]
+    held_out_ids = {doc.id for doc in held_out}
+    return [doc for doc in ranked if doc.id not in held_out_ids], held_out
 
 
 def epoch_batches(lengths: list[int], batch_size: int, seed: int, epoch: int) -> list[list[int]]:
@@ -213,7 +327,13 @@ def epoch_batches(lengths: list[int], batch_size: int, seed: int, epoch: int) ->
     return batches
 
 
-def collate(batch: list[Window], pad_id: int, device: torch.device) -> dict[str, torch.Tensor]:
+def collate(batch: list[Window], open_sets: list[frozenset[int]], n_tags: int, pad_id: int, device: torch.device,
+            teacher_rows: list[np.ndarray | None] | None = None, n_prefix: int = 0) -> dict[str, torch.Tensor]:
+    """The tensors of one batch. With a window of a partly labelled document the batch also has "open_tags":
+    (windows, tags) bool, True on the open tags of the document of each window (open_tags()).
+    With a window of a transfer document (its entry of teacher_rows is not None: the teacher rows of its content
+    tokens, which start after n_prefix special tokens) the batch has "open_tags" and "teacher": (windows, width, tags)
+    float32 probabilities, 0 on every other position."""
     width = max(len(ids) for ids, _ in batch)
     input_ids = torch.full((len(batch), width), pad_id, dtype=torch.long)
     attention_mask = torch.zeros((len(batch), width), dtype=torch.long)
@@ -222,7 +342,48 @@ def collate(batch: list[Window], pad_id: int, device: torch.device) -> dict[str,
         input_ids[row, :len(ids)] = torch.tensor(ids)
         attention_mask[row, :len(ids)] = 1
         labels[row, :len(ids)] = torch.tensor(tags)
-    return {"input_ids": input_ids.to(device), "attention_mask": attention_mask.to(device), "labels": labels.to(device)}
+    tensors = {"input_ids": input_ids.to(device), "attention_mask": attention_mask.to(device), "labels": labels.to(device)}
+    transfer = teacher_rows is not None and any(rows is not None for rows in teacher_rows)
+    if any(open_sets) or transfer:
+        mask = torch.zeros((len(batch), n_tags), dtype=torch.bool)
+        for row, tags in enumerate(open_sets):
+            mask[row, sorted(tags)] = True
+        tensors["open_tags"] = mask.to(device)
+    if transfer:
+        teacher = torch.zeros((len(batch), width, n_tags), dtype=torch.float32)
+        for row, rows in enumerate(teacher_rows):
+            if rows is not None:
+                teacher[row, n_prefix:n_prefix + len(rows)] = torch.from_numpy(rows)
+        tensors["teacher"] = teacher.to(device)
+    return tensors
+
+
+def partial_loss(logits: torch.Tensor, labels: torch.Tensor, open_mask: torch.Tensor, outside: int) -> torch.Tensor:
+    """The mean over the tokens (labels != IGNORE) of the loss with partly labelled documents, computed in float32.
+
+    open_mask: the "open_tags" of collate(). `outside`: the id of the tag "O".
+    A token with the tag "O" in a window with open tags: -log(P("O") + the sum of P over the open tags).
+    Every other token (a token of a span; any token of a window without open tags): the cross-entropy to its tag.
+    """
+    return gold_losses(torch.log_softmax(logits.float(), dim=-1), labels, open_mask, outside)[labels != IGNORE].mean()
+
+
+def gold_losses(log_probs: torch.Tensor, labels: torch.Tensor, open_mask: torch.Tensor, outside: int) -> torch.Tensor:
+    """Per position, the loss of partial_loss() to the gold tag (the value on an IGNORE or NO_GOLD position is not used)."""
+    allowed = torch.nn.functional.one_hot(labels.clamp(min=0), log_probs.shape[-1]).bool()
+    allowed |= (labels == outside).unsqueeze(-1) & open_mask.unsqueeze(1)
+    return -torch.logsumexp(log_probs.masked_fill(~allowed, -torch.inf), dim=-1)
+
+
+def transfer_loss(logits: torch.Tensor, labels: torch.Tensor, open_mask: torch.Tensor, outside: int, teacher: torch.Tensor) -> torch.Tensor:
+    """The mean over the tokens (labels != IGNORE) of a batch with transfer windows, computed in float32.
+
+    A token of a transfer document (label NO_GOLD): KL(teacher || model). Every other token: its loss of partial_loss().
+    """
+    log_probs = torch.log_softmax(logits.float(), dim=-1)
+    kl = (torch.xlogy(teacher, teacher) - teacher * log_probs).sum(dim=-1)
+    per_token = torch.where(labels == NO_GOLD, kl, gold_losses(log_probs, labels, open_mask, outside))
+    return per_token[labels != IGNORE].mean()
 
 
 def autocast(device: torch.device) -> torch.autocast:
@@ -281,8 +442,18 @@ def make_optimizer(model: torch.nn.Module, lr: float, weight_decay: float) -> to
 
 def train_step(model: torch.nn.Module, optimizer: torch.optim.Optimizer, scheduler: torch.optim.lr_scheduler.LRScheduler,
                batch: dict[str, torch.Tensor], device: torch.device) -> float:
-    with autocast(device):
-        loss = model(**batch).loss
+    """One update. A batch with "teacher" (collate()) trains with transfer_loss(), another batch with "open_tags" with
+    partial_loss(), and a batch without both with the loss of the model."""
+    if "open_tags" in batch:
+        with autocast(device):
+            logits = model(input_ids=batch["input_ids"], attention_mask=batch["attention_mask"]).logits
+        if "teacher" in batch:
+            loss = transfer_loss(logits, batch["labels"], batch["open_tags"], model.config.label2id["O"], batch["teacher"])
+        else:
+            loss = partial_loss(logits, batch["labels"], batch["open_tags"], model.config.label2id["O"])
+    else:
+        with autocast(device):
+            loss = model(**batch).loss
     loss.backward()
     torch.nn.utils.clip_grad_norm_(model.parameters(), MAX_GRAD_NORM)
     optimizer.step()
@@ -327,6 +498,11 @@ def restore_checkpoint(state: dict, model: torch.nn.Module, optimizer: torch.opt
     return state["progress"]
 
 
+def file_sha256(path: Path) -> str:
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
 def git_commit() -> str | None:
     """HEAD of the code folder, or None if the folder is not a git repository."""
     if not (ROOT / ".git").exists():
@@ -339,6 +515,8 @@ def train(args: argparse.Namespace) -> None:
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if bool(args.transfer) != bool(args.soft_targets):
+        raise ValueError("--transfer and --soft-targets go together: the transfer documents train on the teacher of the --soft-targets files")
     out: Path = args.out
     out.mkdir(parents=True, exist_ok=True)
     run_args = json.loads(json.dumps(vars(args), default=str))
@@ -361,11 +539,24 @@ def train(args: argparse.Namespace) -> None:
     if not 0 <= args.overlap_tokens < tagger.window_size:
         raise ValueError(f"--overlap-tokens must be below the {tagger.window_size} content tokens of a window")
 
+    if all(PARTIAL in doc.meta for doc in docs):
+        raise ValueError("every --train document is partly labelled: validation needs fully labelled documents")
     train_docs, val_docs = split_docs(docs, args.val_share, args.seed)
     val_docs = [legacy_doc(doc, space) for doc in val_docs]
     if not any(span.label in MUST_MASK for doc in val_docs for span in doc.spans):
         raise ValueError("the held-out documents have no MUST_MASK span: raise --val-share")
-    data, n_tokens = build_windows(train_docs, tagger, space)
+    data, open_sets, n_tokens = build_partial_windows(train_docs, tagger, space)
+    teacher_rows: list[np.ndarray | None] | None = None
+    transfer: dict = {}  # what run.json says about the transfer documents; empty without --transfer
+    if args.transfer:
+        transfer_docs = [doc for path in args.transfer for doc in read_jsonl(path)]
+        if len({doc.id for doc in docs} | {doc.id for doc in transfer_docs}) != len(docs) + len(transfer_docs):
+            raise ValueError("the --transfer files repeat a document id, of their own or of the --train files")
+        more, more_rows, transfer_tokens = build_transfer_windows(transfer_docs, tagger, load_teacher(args.soft_targets, space))
+        transfer = {"transfer_docs": len(transfer_docs), "transfer_windows": len(more), "transfer_tokens": transfer_tokens,
+                    "soft_targets_sha256": {str(path): file_sha256(path) for path in args.soft_targets}}
+        teacher_rows = [None] * len(data) + more_rows
+        data, open_sets = data + more, open_sets + [frozenset()] * len(more)
     lengths = [len(ids) for ids, _ in data]
     steps_per_epoch = math.ceil(len(data) / args.batch_size)
     total_steps = steps_per_epoch * args.epochs
@@ -378,6 +569,7 @@ def train(args: argparse.Namespace) -> None:
                      "tokenizers": tokenizers.__version__, "safetensors": safetensors.__version__, "numpy": np.__version__},
         "train_docs": len(train_docs), "val_docs": len(val_docs), "train_windows": len(data), "train_tokens": n_tokens,
         "steps_per_epoch": steps_per_epoch, "total_steps": total_steps, **counts,
+        "partial_docs": dict(sorted(collections.Counter(doc.source for doc in train_docs if PARTIAL in doc.meta).items())), **transfer,
     }, indent=2))
 
     optimizer = make_optimizer(model, args.lr, args.weight_decay)
@@ -401,7 +593,9 @@ def train(args: argparse.Namespace) -> None:
         batches = epoch_batches(lengths, args.batch_size, args.seed, epoch)
         for batch in batches[progress["step"] - epoch * steps_per_epoch:]:
             lr = scheduler.get_last_lr()[0]
-            loss = train_step(model, optimizer, scheduler, collate([data[i] for i in batch], tagger.pad_id, device), device)
+            tensors = collate([data[i] for i in batch], [open_sets[i] for i in batch], len(TAGS[space]), tagger.pad_id, device,
+                              None if teacher_rows is None else [teacher_rows[i] for i in batch], len(tagger.prefix))
+            loss = train_step(model, optimizer, scheduler, tensors, device)
             progress["step"] += 1
             if not math.isfinite(loss):
                 raise RuntimeError(f"the loss is {loss} at step {progress['step']}")
@@ -445,6 +639,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--threads", type=int, default=4, help="PyTorch CPU threads")
     parser.add_argument("--log-steps", type=int, default=50)
     parser.add_argument("--save-steps", type=int, default=500)
+    parser.add_argument("--transfer", type=Path, nargs="*", default=[], help="document files that train on the teacher alone (needs --soft-targets)")
+    parser.add_argument("--soft-targets", type=Path, nargs="*", default=[], help=".npz files with the tag probabilities of a teacher per token of the --transfer documents")
     return parser.parse_args(argv)
 
 
