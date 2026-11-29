@@ -11,9 +11,9 @@ This repository holds the code. The models and the training data are on Hugging 
 
 | what | where |
 |---|---|
-| PiiLy (22 layers) | [julienwuthrich-anthropic/piily](https://huggingface.co/julienwuthrich-anthropic/piily) |
-| PiiLy small (11 layers) | [julienwuthrich-anthropic/piily-small](https://huggingface.co/julienwuthrich-anthropic/piily-small) |
-| Training data, 72,461 documents | [julienwuthrich-anthropic/piily-dataset](https://huggingface.co/datasets/julienwuthrich-anthropic/piily-dataset) |
+| PiiLy (22 layers) | [Jwuthrich/piily-medium](https://huggingface.co/Jwuthrich/piily-medium) |
+| PiiLy small (11 layers) | [Jwuthrich/piily-small](https://huggingface.co/Jwuthrich/piily-small) |
+| Training data, 72,461 documents | [Jwuthrich/piily-dataset](https://huggingface.co/datasets/Jwuthrich/piily-dataset) |
 
 Each model page has the scores for every class and a comparison with another public model.
 
@@ -21,7 +21,7 @@ Each model page has the scores for every class and a comparison with another pub
 
 ```bash
 pip install onnxruntime==1.32.0 tokenizers==0.23.3 numpy==2.5.5 huggingface_hub
-hf download julienwuthrich-anthropic/piily --local-dir piily
+hf download Jwuthrich/piily-medium --local-dir piily
 cd piily
 ```
 
