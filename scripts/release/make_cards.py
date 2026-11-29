@@ -14,7 +14,7 @@ TABLES = Path("results/logs/one70/distill/final_tables.json")
 SPEED = Path("results/logs/one70/distill/final_tables.md")
 BARDSAI = Path("results/logs/per_class_t05/per_class_t0.5.json")
 OUT = Path("results/release")
-ACCOUNT = "julienwuthrich-anthropic"
+ACCOUNT = "Jwuthrich"
 THRESHOLD = "0.5"
 
 WHAT = {
@@ -43,11 +43,11 @@ WHAT = {
 }
 
 MODELS = {
-    "piily": {"title": "PiiLy", "key": "same size (22 layers)", "layers": "22 layers", "other": "piily-small",
+    "piily": {"title": "PiiLy", "hf": "piily-medium", "key": "same size (22 layers)", "layers": "22 layers", "other": "piily-small",
               "other_line": "Need a smaller and faster model? See [PiiLy small](https://huggingface.co/{account}/piily-small): about 2 times faster, a bit less accurate.",
               "notes": []},
-    "piily-small": {"title": "PiiLy small", "key": "smaller (11 layers)", "layers": "11 layers", "other": "piily",
-                    "other_line": "Need the best accuracy? See [PiiLy](https://huggingface.co/{account}/piily): about 2 times slower, more accurate.",
+    "piily-small": {"title": "PiiLy small", "hf": "piily-small", "key": "smaller (11 layers)", "layers": "11 layers", "other": "piily-medium",
+                    "other_line": "Need the best accuracy? See [PiiLy](https://huggingface.co/{account}/piily-medium): about 2 times slower, more accurate.",
                     "notes": ["- The INT8 file is so small because it keeps only the word pieces seen in training (51% of the word table). "
                               "For text with other scripts (Cyrillic, Greek, Arabic, Chinese), use the FP32 or FP16 file."]},
 }
@@ -113,7 +113,7 @@ def card(repo: str) -> str:
         "- Apache-2.0.", "",
         model["other_line"].format(account=ACCOUNT), "",
         "## Quick start", "",
-        "```bash", "pip install onnxruntime==1.32.0 tokenizers==0.23.3 numpy==2.5.5 huggingface_hub", f"hf download {ACCOUNT}/{repo} --local-dir {repo}", f"cd {repo}", "```", "",
+        "```bash", "pip install onnxruntime==1.32.0 tokenizers==0.23.3 numpy==2.5.5 huggingface_hub", f"hf download {ACCOUNT}/{model['hf']} --local-dir {repo}", f"cd {repo}", "```", "",
         "```python", "from piily_onnx import PiiLy, mask", "", 'piily = PiiLy(".")',
         'text = "Dear Ms Keller, we will call +41 44 555 01 23 or write to anna.keller@example.com."',
         "spans = piily.detect(text)   # [(start, end, class), ...]", "print(spans)", "print(mask(text, spans))", "```", "",

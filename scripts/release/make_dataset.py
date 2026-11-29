@@ -63,7 +63,7 @@ def card(count: dict, languages: dict, labelled: dict, span_count: dict, documen
         "tags:", *[f"  - {tag}" for tag in ("pii", "privacy", "synthetic", "ner", "data-masking")], "pretty_name: PiiLy training data", "size_categories:", "  - 10K<n<100K", "---", "",
         "# PiiLy training data", "",
         f"{documents:,} synthetic documents with PII labels: character spans, 70 classes, 6 languages (English, French, Spanish, German, Italian, Portuguese).",
-        f"It is the training data of the models [PiiLy](https://huggingface.co/{ACCOUNT}/piily) and [PiiLy small](https://huggingface.co/{ACCOUNT}/piily-small).", "",
+        f"It is the training data of the models [PiiLy](https://huggingface.co/{ACCOUNT}/piily-medium) and [PiiLy small](https://huggingface.co/{ACCOUNT}/piily-small).", "",
         "**No real personal data.** Every name, number, address, password and key in the texts is made up.", "",
         "## Load it", "",
         "```python", "from datasets import load_dataset", "", f'data = load_dataset("{REPO}", split="train")', "row = data[0]",
