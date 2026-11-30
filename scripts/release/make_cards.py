@@ -1,17 +1,17 @@
 """Write the short model cards (README.md) of the two released models from the score files. No number is typed by hand.
 
-    cd <repo> && .venv/bin/python -I -B scripts/release/make_cards.py
+    cd <repo> && .venv/bin/python -I -B scripts/release/make_cards.py [<model> ...]      (no name: every model of MODELS)
 
-Sources: results/logs/one70/distill/final_tables.json (overall and per-class scores of our files),
-results/logs/one70/distill/final_tables.md (the two CPU speed runs), results/logs/per_class_t05/per_class_t0.5.json
-(bardsai on the same 3,048 test documents: share of the gold characters of a class inside any bardsai span).
+Sources, per model (MODELS, "tables"): <folder>/final_tables.json (overall and per-class scores of the files of the model) and
+<folder>/final_tables.md (the two CPU speed runs); results/logs/per_class_t05/per_class_t0.5.json (bardsai on the same
+3,048 test documents: share of the gold characters of a class inside any bardsai span).
 """
 import json
-import re
+import sys
 from pathlib import Path
 
-TABLES = Path("results/logs/one70/distill/final_tables.json")
-SPEED = Path("results/logs/one70/distill/final_tables.md")
+ONE70 = Path("results/logs/one70/distill")  # the two models with mmBERT-small
+LARGE = Path("results/logs/large_1129/release")  # the model with mmBERT-base
 BARDSAI = Path("results/logs/per_class_t05/per_class_t0.5.json")
 OUT = Path("results/release")
 ACCOUNT = "Jwuthrich"
@@ -43,22 +43,23 @@ WHAT = {
 }
 
 MODELS = {
-    "piily": {"title": "PiiLy", "hf": "piily-medium", "key": "same size (22 layers)", "layers": "22 layers", "other": "piily-small",
+    "piily": {"title": "PiiLy", "hf": "piily-medium", "key": "same size (22 layers)", "tables": ONE70, "base": "mmBERT-small", "size": "Small: mmBERT-small, 22 layers.",
               "other_line": "Need a smaller and faster model? See [PiiLy small](https://huggingface.co/{account}/piily-small): about 2 times faster, a bit less accurate.",
               "notes": []},
-    "piily-small": {"title": "PiiLy small", "hf": "piily-small", "key": "smaller (11 layers)", "layers": "11 layers", "other": "piily-medium",
+    "piily-small": {"title": "PiiLy small", "hf": "piily-small", "key": "smaller (11 layers)", "tables": ONE70, "base": "mmBERT-small", "size": "Small: mmBERT-small, 11 layers.",
                     "other_line": "Need the best accuracy? See [PiiLy](https://huggingface.co/{account}/piily-medium): about 2 times slower, more accurate.",
                     "notes": ["- The INT8 file is so small because it keeps only the word pieces seen in training (51% of the word table). "
                               "For text with other scripts (Cyrillic, Greek, Arabic, Chinese), use the FP32 or FP16 file."]},
+    "piily-large": {"title": "PiiLy large", "hf": "piily-large", "key": "large (mmBERT-base, 22 layers)", "tables": LARGE, "base": "mmBERT-base",
+                    "size": "The largest and most accurate PiiLy model: mmBERT-base, 22 layers.",
+                    "other_line": "Need a smaller and faster model? See [PiiLy](https://huggingface.co/{account}/piily-medium) (about 2 times faster) and "
+                                  "[PiiLy small](https://huggingface.co/{account}/piily-small) (about 3 to 4 times faster). Both are a bit less accurate.",
+                    "notes": ["- The INT8 file finds less than the FP32 file: R {int8_recall:.1f} against {fp32_recall:.1f} in the table of the files. "
+                              "For the best accuracy use `onnx/model.onnx`, or `onnx/model_fp16.onnx` on a GPU."]},
 }
 FILES = (("FP32", "onnx/model.onnx", "CPU, best accuracy"), ("FP16", "onnx/model_fp16.onnx", "GPU"), ("INT8", "onnx/model_int8.onnx", "CPU, smallest file"))
 
-tables = json.loads(TABLES.read_text())
 bardsai = json.loads(BARDSAI.read_text())["by_class"]
-speed_lines = SPEED.read_text().splitlines()
-held = tables["gate_v2"]["held-out"]
-by_class = tables["indep_v2"]["by_class"]
-assert set(by_class) == set(WHAT) == set(bardsai), "the class lists differ"
 
 
 def one(cell: dict) -> float:
@@ -66,19 +67,19 @@ def one(cell: dict) -> float:
     return cell["mean"]
 
 
-def speed(row_name: str) -> str:
+def speed(speed_lines: list[str], row_name: str) -> str:
     """Median time of a real document on 4 threads: the mean of the two speed runs."""
     cells = [line.split("|") for line in speed_lines if line.startswith(f"| {row_name} |") and line.split("|")[3].strip() == "4"]
     assert len(cells) == 2, (row_name, len(cells))
     return f"{sum(float(cell[6]) for cell in cells) / 2:.0f} ms"
 
 
-def megabytes(row_name: str) -> str:
+def megabytes(speed_lines: list[str], row_name: str) -> str:
     """The file size of a row of the speed tables (the only tables whose second column is a number)."""
     return next(line.split("|")[2].strip() for line in speed_lines if line.startswith(f"| {row_name} |") and line.split("|")[2].strip().replace(".", "").isdigit())
 
 
-def class_rows(model_key: str, masked: bool) -> list[str]:
+def class_rows(by_class: dict, model_key: str, masked: bool) -> list[str]:
     rows = []
     for name in sorted(by_class):
         entry = by_class[name]
@@ -92,24 +93,30 @@ def class_rows(model_key: str, masked: bool) -> list[str]:
 def card(repo: str) -> str:
     model = MODELS[repo]
     key = model["key"]
+    tables = json.loads((model["tables"] / "final_tables.json").read_text())
+    speed_lines = (model["tables"] / "final_tables.md").read_text().splitlines()
+    held = tables["gate_v2"]["held-out"]
+    by_class = tables["indep_v2"]["by_class"]
+    assert set(by_class) == set(WHAT) == set(bardsai), "the class lists differ"
+    members = held["members"]
     file_rows = []
     for label, path, use in FILES:
-        scores = held["members"][f"student, {key}, {label}"][THRESHOLD]
-        time = speed(f"{key}, {label}") if label != "FP16" else "-"
-        file_rows.append(f"| `{path}` | {megabytes(f'{key}, {label}')} MB | {use} | {one(scores['precision']):.1f} | {one(scores['recall']):.1f} | {one(scores['f1']):.1f} | {time} |")
+        scores = members[f"student, {key}, {label}"][THRESHOLD]
+        time = speed(speed_lines, f"{key}, {label}") if label != "FP16" else "-"
+        file_rows.append(f"| `{path}` | {megabytes(speed_lines, f'{key}, {label}')} MB | {use} | {one(scores['precision']):.1f} | {one(scores['recall']):.1f} | {one(scores['f1']):.1f} | {time} |")
     reference = held["reference"]
-    file_rows.append(f"| *bardsai (INT8), for comparison* | {megabytes('bardsai_v3_int8')} MB | CPU | {reference['precision']:.1f} | {reference['recall']:.1f} | {reference['f1']:.1f} | {speed('bardsai_v3_int8')} |")
-    yes, no = class_rows(key, True), class_rows(key, False)
+    file_rows.append(f"| *bardsai (INT8), for comparison* | {megabytes(speed_lines, 'bardsai_v3_int8')} MB | CPU | {reference['precision']:.1f} | {reference['recall']:.1f} | {reference['f1']:.1f} | {speed(speed_lines, 'bardsai_v3_int8')} |")
+    yes, no = class_rows(by_class, key, True), class_rows(by_class, key, False)
     head = ["| class | what it is | P | R | F1 | bardsai |", "|---|---|---|---|---|---|"]
     found = tables["indep_v2"]["default_found"][f"{key}, FP32"]
     return "\n".join([
         "---", "license: apache-2.0", "language:", *[f"  - {code}" for code in ("en", "fr", "es", "de", "it", "pt")], "library_name: onnx",
-        "pipeline_tag: token-classification", "base_model: jhu-clsp/mmBERT-small", "datasets:", f"  - {ACCOUNT}/piily-dataset", "  - ai4privacy/pii-masking-openpii-1m", "  - nvidia/Nemotron-PII",
+        "pipeline_tag: token-classification", f"base_model: jhu-clsp/{model['base']}", "datasets:", f"  - {ACCOUNT}/piily-dataset", "  - ai4privacy/pii-masking-openpii-1m", "  - nvidia/Nemotron-PII",
         "tags:", *[f"  - {tag}" for tag in ("pii", "privacy", "data-masking", "anonymization", "token-classification", "modernbert", "onnx", "multilingual")], "---", "",
         f"# {model['title']}", "",
         "Finds personal data (PII) in text, so that you can mask it: names, e-mails, phone numbers, addresses, IDs, bank data, passwords, health facts and more.", "",
         f"- **70 classes**, 6 languages: English, French, Spanish, German, Italian, Portuguese.",
-        f"- Small: mmBERT-small, {model['layers']}. Runs on a CPU. The smallest file is {megabytes(f'{key}, INT8')} MB.",
+        f"- {model['size']} Runs on a CPU. The smallest file is {megabytes(speed_lines, f'{key}, INT8')} MB.",
         "- Apache-2.0.", "",
         model["other_line"].format(account=ACCOUNT), "",
         "## Quick start", "",
@@ -153,15 +160,16 @@ def card(repo: str) -> str:
         "- The model was trained on synthetic text only (no real personal data): documents written by Claude models for this project, "
         "and rows of [OpenPII 1M](https://huggingface.co/datasets/ai4privacy/pii-masking-openpii-1m) and [Nemotron-PII](https://huggingface.co/datasets/nvidia/Nemotron-PII).",
         "- The INT8 file can give slightly different spans on another CPU type. The FP32 and FP16 files do not.",
-        *model["notes"],
+        *[note.format(int8_recall=one(members[f"student, {key}, INT8"][THRESHOLD]["recall"]), fp32_recall=one(members[f"student, {key}, FP32"][THRESHOLD]["recall"]))
+          for note in model["notes"]],
         "- A detector is not a guarantee. Add a human check where a miss causes harm.", "",
         "## Licence", "",
-        "Apache-2.0 (`LICENSE`). Credits for the base model [mmBERT-small](https://huggingface.co/jhu-clsp/mmBERT-small) (MIT) and the training data "
+        f"Apache-2.0 (`LICENSE`). Credits for the base model [{model['base']}](https://huggingface.co/jhu-clsp/{model['base']}) (MIT) and the training data "
         "(OpenPII 1M by Ai4Privacy, Nemotron-PII by NVIDIA, both CC BY 4.0) are in `NOTICE`.", "",
     ])
 
 
 if __name__ == "__main__":
-    for repo in MODELS:
+    for repo in sys.argv[1:] or MODELS:
         (OUT / repo / "README.md").write_text(card(repo))
         print(repo, len(card(repo).splitlines()), "lines")
