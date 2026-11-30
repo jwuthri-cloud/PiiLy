@@ -177,6 +177,48 @@ def mask_spans(text: str, offsets: list[tuple[int, int]], class_probabilities: n
     return spans
 
 
+GROW_MOST = 8  # characters that a span can grow on each side, see whole_words
+
+
+def _in_word(text: str, i: int) -> bool:
+    """A letter or a digit, or one of . , between two digits: "2.17" is one word."""
+    return text[i].isalnum() or (text[i] in ".," and 0 < i < len(text) - 1 and text[i - 1].isdigit() and text[i + 1].isdigit())
+
+
+def whole_words(text: str, spans: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+    """No span stops inside a word, and the masked pieces of one key or token are one span.
+
+    A model tags tokens, and a word or a number can be several tokens: "1955" masked as "955" shows the "1".
+    1. A span that starts or ends inside a word grows to the edge of the word, by GROW_MOST characters at most:
+       a longer rest is another field of a record without spaces (a bank message), and stays as it is.
+    2. Where two spans then share a word, the first one keeps the word.
+    3. Two spans of the same label become one span when the text between them holds only letters, digits and
+       - _ . (the characters of a key or a token): a key that the model tagged in pieces is masked as one value.
+       Other text between two spans stays: a comma, a quote or a "=" ends a value, as in CSV or JSON without spaces.
+    The same function is in scripts/release/piily_onnx.py, the helper file inside a released model.
+    """
+    result: list[tuple[int, int, str]] = []
+    for start, end, label in sorted(spans):
+        left, right = start, end
+        while left > 0 and _in_word(text, left - 1) and _in_word(text, left):
+            left -= 1
+        while right < len(text) and _in_word(text, right - 1) and _in_word(text, right):
+            right += 1
+        start = left if start - left <= GROW_MOST else start
+        end = right if right - end <= GROW_MOST else end
+        if result:
+            first_start, first_end, first_label = result[-1]
+            if label == first_label and all(ch.isalnum() or ch in "-_." for ch in text[first_end:max(start, first_end)]):
+                result[-1] = (first_start, max(first_end, end), first_label)
+                continue
+            start = max(start, first_end)
+            while start < end and text[start].isspace():
+                start += 1
+        if start < end:
+            result.append((start, end, label))
+    return result
+
+
 class OnnxTokenClassifier:
     def __init__(self, spec: TokenClassifierSpec, threads: int = 4, batch_size: int = 8) -> None:
         self.spec = spec

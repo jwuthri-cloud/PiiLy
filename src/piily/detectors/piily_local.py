@@ -18,7 +18,8 @@ Decision (the same in piily.train validation and in piily.export_onnx): the dete
 logits itself. For each token, P(mask) is the summed probability of all B- and I- tags of the classes of the
 policy. A token is masked when P(mask) > piily_threshold, also when its top tag is "O" or a class outside the
 policy. The label of a masked token is the class of the policy with the highest probability. Neighbouring masked
-tokens with the same label form one span; a span ends where the label changes (mask_spans). With the policy
+tokens with the same label form one span; a span ends where the label changes (mask_spans). A span then grows
+to whole words, and the pieces of one key or token become one span (whole_words). With the policy
 "legacy" a v1 or v2 model gives v0 labels (policy.to_legacy with the label space of the model): the classes with
 the same v0 label count together, so the classes that v2 split from one v1 class still mask as one.
 A policy that holds the default policy and more classes ("all", or the preset "hipaa_safe_harbor" of a v2 model)
@@ -42,7 +43,7 @@ from tokenizers import Tokenizer
 
 from ..policy import LABEL_SPACES, V0, to_legacy
 from ..types import Span
-from .onnx_token_classifier import OnnxTokenClassifier, TokenClassifierSpec, mask_spans, softmax, split_tag
+from .onnx_token_classifier import OnnxTokenClassifier, TokenClassifierSpec, mask_spans, softmax, split_tag, whole_words
 
 NAME = "piily_local"
 ENV, POLICY_ENV = "PIILY_MODEL_DIR", "PIILY_POLICY"
@@ -143,10 +144,10 @@ class LocalTokenClassifier(OnnxTokenClassifier):
         return self._merged(texts)
 
     def spans(self, text: str, offsets: list[tuple[int, int]], class_probabilities: np.ndarray | None, threshold: float) -> list[Span]:
-        """The masked spans of one text at this threshold, from its token_scores()."""
+        """The masked spans of one text at this threshold, from its token_scores(): whole words (whole_words)."""
         if class_probabilities is None:
             return []
-        return [Span(*span) for span in mask_spans(text, offsets, class_probabilities, self.labels, threshold, self.first)]
+        return [Span(*span) for span in whole_words(text, mask_spans(text, offsets, class_probabilities, self.labels, threshold, self.first))]
 
     def detect(self, texts: list[str]) -> list[list[Span]]:
         if self.threshold is None:

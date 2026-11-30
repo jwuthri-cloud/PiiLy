@@ -6,7 +6,7 @@ from tokenizers import Tokenizer, models, pre_tokenizers, processors
 
 from piily import policy
 from piily.detectors import piily_local
-from piily.detectors.onnx_token_classifier import mask_spans, merge_windows, softmax, split_tag, tags_to_spans, windows
+from piily.detectors.onnx_token_classifier import mask_spans, merge_windows, softmax, split_tag, tags_to_spans, whole_words, windows
 from piily.detectors.piily_local import LocalTokenClassifier
 from piily.scoring import score_doc
 from piily.types import Doc, Span
@@ -225,6 +225,74 @@ def test_mask_spans_lets_the_classes_marked_first_decide_the_label_of_the_tokens
     # "Acme": NAME and USER together have 0.6, so the token is theirs; "Ana": they have 0.3, so the top class of all decides
     assert mask_spans(text, offsets, scores, ["NAME", "USER", "ORG"], 0.5, first) == [(0, 4, "NAME"), (5, 11, "ORG")]
     assert mask_spans(text, offsets, scores[:, :2], ["NAME", "USER"], 0.5) == [(0, 4, "NAME")]  # the smaller policy alone
+
+
+def masked(text, spans):
+    for start, end, label in sorted(whole_words(text, spans), reverse=True):
+        text = text[:start] + f"[{label}]" + text[end:]
+    return text
+
+
+def test_whole_words_grows_a_span_to_the_edge_of_its_word():
+    text = "born in 1955 in Bern"
+    assert whole_words(text, [(9, 12, "DATE")]) == [(8, 12, "DATE")]  # "955": the first digit is in the word
+    assert whole_words(text, [(8, 10, "DATE")]) == [(8, 12, "DATE")]
+    assert whole_words(text, [(8, 12, "DATE"), (16, 20, "CITY")]) == [(8, 12, "DATE"), (16, 20, "CITY")]  # whole words stay
+    assert masked("Zoë Müller-Ößten", [(1, 5, "NAME")]) == "[NAME]-Ößten"  # letters of any alphabet; a hyphen ends a word
+    assert whole_words("", []) == []
+
+
+def test_whole_words_does_not_grow_a_span_over_a_long_rest_of_the_word():
+    text = "IT52I0306909655100NADLIT75AXXX end"  # a record without spaces: the fields touch
+    assert whole_words(text, [(0, 18, "ACCOUNT")]) == [(0, 18, "ACCOUNT")]  # 12 more characters: another field
+    assert whole_words(text, [(8, 22, "ACCOUNT")]) == [(0, 30, "ACCOUNT")]  # 8 characters on each side: the limit
+    assert whole_words(text, [(9, 22, "ACCOUNT")]) == [(9, 30, "ACCOUNT")]  # 9 on the left: no growth on that side
+
+
+def test_whole_words_counts_a_number_with_a_point_or_a_comma_as_one_word():
+    text = "over the limit ($2.17 of $2.00)."
+    assert masked(text, [(15, 19, "AMOUNT"), (24, 29, "AMOUNT")]) == "over the limit [AMOUNT] of [AMOUNT])."  # "($2.1" grows to "($2.17"
+    assert masked(text, [(17, 18, "AMOUNT")]) == "over the limit ($[AMOUNT] of $2.00)."
+    assert masked("total 1,250.50. Next", [(6, 7, "AMOUNT")]) == "total [AMOUNT]. Next"  # the point of the sentence is not in the number
+    assert masked("see 3, 4", [(4, 5, "PAGE")]) == "see [PAGE], 4"
+
+
+def test_whole_words_joins_the_pieces_of_one_key_or_token():
+    text = "KEY=sk-or-v1-0a1b2c3d4e_AbCd5 end"
+    pieces = [(4, 6, "KEY"), (7, 9, "KEY"), (24, 29, "KEY")]  # "sk", "or" and "AbCd5": the middle is not tagged
+    assert masked(text, pieces) == "KEY=[KEY] end"
+    assert masked(text, [(15, 16, "KEY"), (19, 20, "SECRET"), (26, 27, "KEY")]) == "KEY=sk-or-v1-[KEY] end"  # the first span keeps the shared word
+    assert masked("Bearer eyJhbGci.eyJzdWIi.dozjgNry", [(7, 15, "KEY"), (25, 33, "KEY")]) == "Bearer [KEY]"  # a point is part of a token
+    assert masked("Anna Anna", [(0, 4, "NAME"), (5, 9, "NAME")]) == "[NAME] [NAME]"  # white space keeps two spans apart
+    assert masked("anna@x.org,061 555", [(0, 10, "EMAIL"), (11, 18, "PHONE")]) == "[EMAIL],[PHONE]"  # another label is not joined
+
+
+def test_whole_words_does_not_join_over_a_comma_a_quote_or_an_equals_sign():
+    assert masked("a@x.org,active,b@x.org", [(0, 7, "EMAIL"), (15, 22, "EMAIL")]) == "[EMAIL],active,[EMAIL]"
+    assert masked('{"to":"a@x.org","state":"ok","cc":"b@x.org"}', [(7, 14, "EMAIL"), (35, 42, "EMAIL")]) == '{"to":"[EMAIL]","state":"ok","cc":"[EMAIL]"}'
+    assert masked("?mail=a@x.org&ref=home&cc=b@x.org", [(6, 13, "EMAIL"), (26, 33, "EMAIL")]) == "?mail=[EMAIL]&ref=home&cc=[EMAIL]"
+
+
+def test_whole_words_gives_a_shared_word_to_the_first_span():
+    text = "AB12 Main Street"
+    assert whole_words(text, [(0, 2, "ID"), (2, 16, "ADDRESS")]) == [(0, 4, "ID"), (5, 16, "ADDRESS")]
+    assert whole_words("AB12", [(0, 2, "ID"), (2, 4, "ZIP")]) == [(0, 4, "ID")]
+
+
+def test_the_helper_file_of_a_released_model_has_the_same_whole_words():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("piily_onnx", Path(__file__).resolve().parents[1] / "scripts/release/piily_onnx.py")
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    text = "KEY=sk-or-v1-0a1b2c3d4e_AbCd5 ($2.17 of $2.00) born 1955, AB12 Main Street"
+    cuts = [0, 4, 5, 8, 15, 16, 19, 26, 32, 33, 34, 36, 42, 44, 53, 54, 58, 60, 66, 74]
+    for step in (1, 2, 3):
+        spans = [(start, end, "A" if index % 3 else "B") for index, (start, end) in enumerate(zip(cuts[::step], cuts[1::step]))]
+        for chosen in (spans, spans[::2], spans[1::2]):
+            assert helper.whole_words(text, chosen) == whole_words(text, chosen)
+            assert whole_words(text, chosen) != chosen
 
 
 def test_neighbouring_masked_tokens_are_one_span_per_label(tmp_path):
