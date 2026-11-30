@@ -13,6 +13,7 @@ This repository holds the code. The models and the training data are on Hugging 
 |---|---|
 | PiiLy (22 layers) | [Jwuthrich/piily-medium](https://huggingface.co/Jwuthrich/piily-medium) |
 | PiiLy small (11 layers) | [Jwuthrich/piily-small](https://huggingface.co/Jwuthrich/piily-small) |
+| PiiLy large (22 layers, wider): the most accurate, about 2 times slower than PiiLy | [Jwuthrich/piily-large](https://huggingface.co/Jwuthrich/piily-large) |
 | Training data, 72,461 documents | [Jwuthrich/piily-dataset](https://huggingface.co/datasets/Jwuthrich/piily-dataset) |
 
 Each model page has the scores for every class and a comparison with another public model.
